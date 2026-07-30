@@ -1,0 +1,319 @@
+<?php
+/**
+ * Admin UI: submenu under Amelia with customer-link Tools.
+ *
+ * @package Amelia_WC_Customer_Link
+ */
+
+declare( strict_types=1 );
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class AWCL_Admin {
+
+	public const MENU_SLUG = 'awcl-customer-link';
+
+	public const PARENT_SLUG = 'amelia';
+
+	public const NOTICE_TRANSIENT = 'awcl_tools_notice_';
+
+	/**
+	 * Register admin hooks.
+	 */
+	public static function register(): void {
+		add_action( 'admin_menu', array( __CLASS__, 'add_submenu' ), 100 );
+		add_action( 'admin_post_awcl_link_by_email', array( __CLASS__, 'handle_link_by_email' ) );
+		add_action( 'admin_post_awcl_create_missing', array( __CLASS__, 'handle_create_missing' ) );
+	}
+
+	/**
+	 * Capability required for the Tools page.
+	 */
+	public static function capability(): string {
+		return (string) apply_filters( 'awcl_menu_capability', 'amelia_read_settings' );
+	}
+
+	/**
+	 * Add a page under the Amelia top-level menu.
+	 */
+	public static function add_submenu(): void {
+		if ( ! self::amelia_parent_menu_exists() ) {
+			return;
+		}
+
+		add_submenu_page(
+			self::PARENT_SLUG,
+			esc_html__( 'Customer Link', 'amelia-wc-customer-link' ),
+			esc_html__( 'Customer Link', 'amelia-wc-customer-link' ),
+			self::capability(),
+			self::MENU_SLUG,
+			array( __CLASS__, 'render_page' )
+		);
+	}
+
+	/**
+	 * Whether the Amelia top-level admin menu is registered.
+	 */
+	private static function amelia_parent_menu_exists(): bool {
+		global $menu;
+		if ( ! is_array( $menu ) ) {
+			return false;
+		}
+		foreach ( $menu as $item ) {
+			if ( isset( $item[2] ) && self::PARENT_SLUG === $item[2] ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Process link-by-email tool.
+	 */
+	public static function handle_link_by_email(): void {
+		self::assert_can_run_tool( 'awcl_link_by_email' );
+
+		$dry_run = ! isset( $_POST['awcl_apply'] );
+		$result  = AWCL_Linker::batch_link_by_email( $dry_run );
+
+		self::set_notice(
+			array(
+				'tool'    => 'link',
+				'dry_run' => $dry_run,
+				'ok'      => true,
+				'summary' => sprintf(
+					/* translators: 1: linked count, 2: skipped count */
+					__( 'Link by email finished. linked=%1$d, skipped=%2$d', 'amelia-wc-customer-link' ),
+					(int) $result['linked'],
+					(int) $result['skipped']
+				),
+				'lines'   => $result['lines'],
+			)
+		);
+
+		self::redirect_back();
+	}
+
+	/**
+	 * Process create-missing tool.
+	 */
+	public static function handle_create_missing(): void {
+		self::assert_can_run_tool( 'awcl_create_missing' );
+
+		$dry_run = true;
+		if ( isset( $_POST['awcl_apply'] ) ) {
+			$dry_run = false;
+		}
+
+		$send_notification = ! empty( $_POST['awcl_send_notification'] );
+
+		$result = AWCL_Linker::batch_create_missing( $dry_run, $send_notification );
+
+		self::set_notice(
+			array(
+				'tool'    => 'create',
+				'dry_run' => $dry_run,
+				'ok'      => true,
+				'summary' => sprintf(
+					/* translators: 1: created count, 2: skipped count */
+					__( 'Create missing WP users finished. created=%1$d, skipped=%2$d', 'amelia-wc-customer-link' ),
+					(int) $result['created'],
+					(int) $result['skipped']
+				),
+				'lines'   => $result['lines'],
+			)
+		);
+
+		self::redirect_back();
+	}
+
+	/**
+	 * @param string $nonce_action Nonce action.
+	 */
+	private static function assert_can_run_tool( string $nonce_action ): void {
+		if ( ! isset( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), $nonce_action ) ) {
+			wp_die( esc_html__( 'Invalid request.', 'amelia-wc-customer-link' ) );
+		}
+
+		if ( ! current_user_can( self::capability() ) ) {
+			wp_die( esc_html__( 'You do not have permission to do this.', 'amelia-wc-customer-link' ) );
+		}
+	}
+
+	/**
+	 * @param array{tool:string,dry_run:bool,ok:bool,summary:string,lines:list<string>} $notice Notice payload.
+	 */
+	private static function set_notice( array $notice ): void {
+		set_transient( self::NOTICE_TRANSIENT . get_current_user_id(), $notice, 120 );
+	}
+
+	private static function redirect_back(): void {
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Render Tools page.
+	 */
+	public static function render_page(): void {
+		if ( ! current_user_can( self::capability() ) ) {
+			wp_die( esc_html__( 'You do not have permission to access this page.', 'amelia-wc-customer-link' ) );
+		}
+
+		$amelia_ok = AWCL_Plugin::amelia_active();
+		$wc_ok     = AWCL_Plugin::woocommerce_active();
+		$table_ok  = AWCL_Database::table_exists();
+
+		$linkable_count = $table_ok ? count( AWCL_Database::get_linkable_by_email() ) : 0;
+		$missing_count  = $table_ok ? count( AWCL_Database::get_missing_wp_users() ) : 0;
+
+		$notice = get_transient( self::NOTICE_TRANSIENT . get_current_user_id() );
+		if ( is_array( $notice ) ) {
+			delete_transient( self::NOTICE_TRANSIENT . get_current_user_id() );
+		} else {
+			$notice = null;
+		}
+
+		?>
+		<div class="wrap">
+			<h1><?php echo esc_html( get_admin_page_title() ); ?></h1>
+
+			<p>
+				<?php
+				esc_html_e(
+					'This plugin complements Amelia Booking. Amelia still creates WordPress users for new customers when that setting is enabled. This plugin heals cases where an Amelia customer is left unlinked from an existing WordPress / WooCommerce account.',
+					'amelia-wc-customer-link'
+				);
+				?>
+			</p>
+
+			<h2><?php esc_html_e( 'Status', 'amelia-wc-customer-link' ); ?></h2>
+			<table class="widefat striped" style="max-width:720px;">
+				<tbody>
+					<tr>
+						<td><?php esc_html_e( 'Amelia Booking', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo $amelia_ok ? esc_html__( 'Active', 'amelia-wc-customer-link' ) : esc_html__( 'Not active', 'amelia-wc-customer-link' ); ?></td>
+					</tr>
+					<tr>
+						<td><?php esc_html_e( 'WooCommerce', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo $wc_ok ? esc_html__( 'Active', 'amelia-wc-customer-link' ) : esc_html__( 'Not active (optional for Tools; recommended for checkout linking)', 'amelia-wc-customer-link' ); ?></td>
+					</tr>
+					<tr>
+						<td><?php esc_html_e( 'Amelia users table', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo $table_ok ? esc_html( AWCL_Database::users_table() ) : esc_html__( 'Not found', 'amelia-wc-customer-link' ); ?></td>
+					</tr>
+					<tr>
+						<td><?php esc_html_e( 'Unlinked customers matching a WP email', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo esc_html( (string) $linkable_count ); ?></td>
+					</tr>
+					<tr>
+						<td><?php esc_html_e( 'Unlinked customers with no WP account', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo esc_html( (string) $missing_count ); ?></td>
+					</tr>
+				</tbody>
+			</table>
+
+			<?php if ( is_array( $notice ) ) : ?>
+				<?php self::render_tool_notice( $notice ); ?>
+			<?php endif; ?>
+
+			<hr />
+
+			<h2><?php esc_html_e( 'Link by email', 'amelia-wc-customer-link' ); ?></h2>
+			<p class="description">
+				<?php
+				esc_html_e(
+					'Finds Amelia customers with empty externalId whose email matches a WordPress user, adds the Amelia Customer role, and sets externalId. Skips WP user #1 and privileged roles. Always dry-run first.',
+					'amelia-wc-customer-link'
+				);
+				?>
+			</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-bottom:1.5em;">
+				<?php wp_nonce_field( 'awcl_link_by_email' ); ?>
+				<input type="hidden" name="action" value="awcl_link_by_email" />
+				<p>
+					<button type="submit" name="awcl_dry_run" value="1" class="button button-secondary">
+						<?php esc_html_e( 'Dry run', 'amelia-wc-customer-link' ); ?>
+					</button>
+					<button
+						type="submit"
+						name="awcl_apply"
+						value="1"
+						class="button button-primary"
+						onclick="return confirm('<?php echo esc_js( __( 'Apply link-by-email for matching customers?', 'amelia-wc-customer-link' ) ); ?>');"
+					>
+						<?php esc_html_e( 'Apply links', 'amelia-wc-customer-link' ); ?>
+					</button>
+				</p>
+			</form>
+
+			<hr />
+
+			<h2><?php esc_html_e( 'Create missing WordPress users', 'amelia-wc-customer-link' ); ?></h2>
+			<p class="description">
+				<?php
+				esc_html_e(
+					'Creates WordPress accounts for Amelia customers that have no matching WP user by email, assigns Amelia Customer (and WooCommerce Customer when available), and sets externalId. Does not email passwords unless you check the box below.',
+					'amelia-wc-customer-link'
+				);
+				?>
+			</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<?php wp_nonce_field( 'awcl_create_missing' ); ?>
+				<input type="hidden" name="action" value="awcl_create_missing" />
+				<p>
+					<label>
+						<input type="checkbox" name="awcl_send_notification" value="1" />
+						<?php esc_html_e( 'Send WordPress new-user notification emails', 'amelia-wc-customer-link' ); ?>
+					</label>
+				</p>
+				<p>
+					<button type="submit" name="awcl_dry_run" value="1" class="button button-secondary">
+						<?php esc_html_e( 'Dry run', 'amelia-wc-customer-link' ); ?>
+					</button>
+					<button
+						type="submit"
+						name="awcl_apply"
+						value="1"
+						class="button button-primary"
+						onclick="return confirm('<?php echo esc_js( __( 'Create WordPress users for Amelia customers with no account?', 'amelia-wc-customer-link' ) ); ?>');"
+					>
+						<?php esc_html_e( 'Create users', 'amelia-wc-customer-link' ); ?>
+					</button>
+				</p>
+			</form>
+		</div>
+		<?php
+	}
+
+	/**
+	 * @param array{tool?:string,dry_run?:bool,ok?:bool,summary?:string,lines?:list<string>} $notice Notice.
+	 */
+	private static function render_tool_notice( array $notice ): void {
+		$class = ! empty( $notice['ok'] ) ? 'notice-success' : 'notice-error';
+		$dry   = ! empty( $notice['dry_run'] );
+		?>
+		<div class="notice <?php echo esc_attr( $class ); ?> is-dismissible" style="padding:12px;">
+			<p>
+				<strong>
+					<?php
+					echo esc_html(
+						$dry
+							? __( 'Dry run result', 'amelia-wc-customer-link' )
+							: __( 'Apply result', 'amelia-wc-customer-link' )
+					);
+					?>
+				</strong>
+				— <?php echo esc_html( (string) ( $notice['summary'] ?? '' ) ); ?>
+			</p>
+			<?php if ( ! empty( $notice['lines'] ) && is_array( $notice['lines'] ) ) : ?>
+				<pre style="max-height:360px;overflow:auto;white-space:pre-wrap;background:#fff;border:1px solid #c3c4c7;padding:12px;"><?php
+					echo esc_html( implode( "\n", $notice['lines'] ) );
+				?></pre>
+			<?php endif; ?>
+		</div>
+		<?php
+	}
+}
