@@ -403,12 +403,16 @@ final class AWCL_Linker {
 	}
 
 	/**
+	 * Prefer the WC order user only when their email matches the Amelia customer.
+	 *
 	 * @return WP_User|null
 	 */
 	private static function resolve_wp_user( string $email, ?int $preferred_wp_user_id ) {
+		$email = strtolower( trim( $email ) );
+
 		if ( null !== $preferred_wp_user_id && $preferred_wp_user_id > 0 ) {
 			$user = get_user_by( 'id', $preferred_wp_user_id );
-			if ( $user ) {
+			if ( $user instanceof WP_User && strtolower( (string) $user->user_email ) === $email ) {
 				return $user;
 			}
 		}

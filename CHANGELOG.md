@@ -2,6 +2,15 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.0.1 — 2026-07-30
+
+### Fixed
+
+- Wrap all runtime booking/checkout hooks in `Throwable` catch so linking failures cannot abort WooCommerce/Amelia checkout.
+- Treat zero-row `externalId` updates as failure (no false “linked” success).
+- Only inject/prefer a WooCommerce order user when their email matches the Amelia customer email.
+- Cache Amelia users table existence per request to avoid repeated `SHOW TABLES` calls.
+
 ## 1.0.0 — 2026-07-30
 
 ### Added

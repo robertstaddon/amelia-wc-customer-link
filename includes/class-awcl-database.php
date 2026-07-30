@@ -13,6 +13,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class AWCL_Database {
 
+	/** @var bool|null Cached table existence for the current request. */
+	private static ?bool $table_exists = null;
+
 	/**
 	 * Fully qualified Amelia users table name.
 	 */
@@ -25,10 +28,16 @@ final class AWCL_Database {
 	 * Whether the Amelia users table exists.
 	 */
 	public static function table_exists(): bool {
+		if ( null !== self::$table_exists ) {
+			return self::$table_exists;
+		}
+
 		global $wpdb;
 		$table = self::users_table();
 		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
-		return is_string( $found ) && $found === $table;
+		self::$table_exists = is_string( $found ) && $found === $table;
+
+		return self::$table_exists;
 	}
 
 	/**
@@ -118,7 +127,8 @@ final class AWCL_Database {
 
 		$result = $wpdb->query( $sql );
 
-		return false !== $result;
+		// 0 rows means nothing was updated; only treat a positive affected-row count as success.
+		return is_int( $result ) && $result > 0;
 	}
 
 	/**

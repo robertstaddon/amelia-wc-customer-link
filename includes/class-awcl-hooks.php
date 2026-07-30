@@ -32,6 +32,16 @@ final class AWCL_Hooks {
 	}
 
 	/**
+	 * Log unexpected failures without breaking checkout / booking.
+	 */
+	private static function log_throwable( Throwable $e, string $context ): void {
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log( sprintf( 'AWCL %s: %s in %s:%d', $context, $e->getMessage(), $e->getFile(), $e->getLine() ) );
+		}
+	}
+
+	/**
 	 * Before Amelia processes a WC booking request, stamp order user ID as customer externalId
 	 * so new Amelia customer inserts can store the link.
 	 *
@@ -39,61 +49,78 @@ final class AWCL_Hooks {
 	 * @return mixed
 	 */
 	public static function inject_external_id_before_booking( $data ) {
-		if ( ! is_array( $data ) ) {
+		try {
+			if ( ! is_array( $data ) ) {
+				return $data;
+			}
+
+			$order_id = 0;
+			if ( ! empty( $data['payment']['wcOrderId'] ) ) {
+				$order_id = (int) $data['payment']['wcOrderId'];
+			}
+
+			$preferred = self::preferred_wp_user_id_from_order( $order_id );
+			if ( $preferred <= 0 ) {
+				return $data;
+			}
+
+			$user = get_user_by( 'id', $preferred );
+			if ( ! $user || AWCL_Linker::is_wp_user_blocked( $user ) ) {
+				return $data;
+			}
+
+			$customer_email = '';
+			if ( ! empty( $data['bookings'][0]['customer']['email'] ) ) {
+				$customer_email = strtolower( trim( (string) $data['bookings'][0]['customer']['email'] ) );
+			}
+			if ( '' === $customer_email || strtolower( (string) $user->user_email ) !== $customer_email ) {
+				return $data;
+			}
+
+			if ( AWCL_Database::is_external_id_taken( $preferred ) ) {
+				return $data;
+			}
+
+			if ( empty( $data['bookings'][0]['customer'] ) || ! is_array( $data['bookings'][0]['customer'] ) ) {
+				return $data;
+			}
+
+			$existing = $data['bookings'][0]['customer']['externalId'] ?? null;
+			if ( ! empty( $existing ) ) {
+				return $data;
+			}
+
+			$data['bookings'][0]['customer']['externalId'] = $preferred;
+
+			return $data;
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'inject_external_id_before_booking' );
 			return $data;
 		}
-
-		$order_id = 0;
-		if ( ! empty( $data['payment']['wcOrderId'] ) ) {
-			$order_id = (int) $data['payment']['wcOrderId'];
-		}
-
-		$preferred = self::preferred_wp_user_id_from_order( $order_id );
-		if ( $preferred <= 0 ) {
-			return $data;
-		}
-
-		$user = get_user_by( 'id', $preferred );
-		if ( ! $user || AWCL_Linker::is_wp_user_blocked( $user ) ) {
-			return $data;
-		}
-
-		if ( AWCL_Database::is_external_id_taken( $preferred ) ) {
-			return $data;
-		}
-
-		if ( empty( $data['bookings'][0]['customer'] ) || ! is_array( $data['bookings'][0]['customer'] ) ) {
-			return $data;
-		}
-
-		$existing = $data['bookings'][0]['customer']['externalId'] ?? null;
-		if ( ! empty( $existing ) ) {
-			return $data;
-		}
-
-		$data['bookings'][0]['customer']['externalId'] = $preferred;
-
-		return $data;
 	}
 
 	/**
 	 * @param mixed $data Command result data from Amelia.
 	 */
 	public static function on_booking_added( $data ): void {
-		if ( ! is_array( $data ) ) {
-			return;
+		try {
+			if ( ! is_array( $data ) ) {
+				return;
+			}
+
+			$customer_id = self::extract_customer_id( $data );
+			$email       = self::extract_customer_email( $data );
+			$order_id    = self::extract_wc_order_id( $data );
+			$preferred   = self::preferred_wp_user_id_from_order( $order_id );
+
+			AWCL_Linker::ensure_linked(
+				$customer_id > 0 ? $customer_id : null,
+				$email !== '' ? $email : null,
+				$preferred > 0 ? $preferred : null
+			);
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'on_booking_added' );
 		}
-
-		$customer_id = self::extract_customer_id( $data );
-		$email       = self::extract_customer_email( $data );
-		$order_id    = self::extract_wc_order_id( $data );
-		$preferred   = self::preferred_wp_user_id_from_order( $order_id );
-
-		AWCL_Linker::ensure_linked(
-			$customer_id > 0 ? $customer_id : null,
-			$email !== '' ? $email : null,
-			$preferred > 0 ? $preferred : null
-		);
 	}
 
 	/**
@@ -102,8 +129,12 @@ final class AWCL_Hooks {
 	 * @param mixed $appointment Appointment array.
 	 */
 	public static function on_appointment_booking_saved( $booking, $service = null, $appointment = null ): void {
-		unset( $service, $appointment );
-		self::heal_from_booking_array( is_array( $booking ) ? $booking : null );
+		try {
+			unset( $service, $appointment );
+			self::heal_from_booking_array( is_array( $booking ) ? $booking : null );
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'on_appointment_booking_saved' );
+		}
 	}
 
 	/**
@@ -111,52 +142,64 @@ final class AWCL_Hooks {
 	 * @param mixed $event   Event array.
 	 */
 	public static function on_event_booking_saved( $booking, $event = null ): void {
-		unset( $event );
-		self::heal_from_booking_array( is_array( $booking ) ? $booking : null );
+		try {
+			unset( $event );
+			self::heal_from_booking_array( is_array( $booking ) ? $booking : null );
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'on_event_booking_saved' );
+		}
 	}
 
 	/**
 	 * @param mixed $package_customer Package customer array.
 	 */
 	public static function on_package_booked( $package_customer ): void {
-		if ( ! is_array( $package_customer ) ) {
-			return;
-		}
+		try {
+			if ( ! is_array( $package_customer ) ) {
+				return;
+			}
 
-		$customer_id = isset( $package_customer['customerId'] ) ? (int) $package_customer['customerId'] : 0;
-		$email       = '';
-		if ( ! empty( $package_customer['customer']['email'] ) ) {
-			$email = (string) $package_customer['customer']['email'];
-		}
+			$customer_id = isset( $package_customer['customerId'] ) ? (int) $package_customer['customerId'] : 0;
+			$email       = '';
+			if ( ! empty( $package_customer['customer']['email'] ) ) {
+				$email = (string) $package_customer['customer']['email'];
+			}
 
-		AWCL_Linker::ensure_linked(
-			$customer_id > 0 ? $customer_id : null,
-			$email !== '' ? $email : null,
-			null
-		);
+			AWCL_Linker::ensure_linked(
+				$customer_id > 0 ? $customer_id : null,
+				$email !== '' ? $email : null,
+				null
+			);
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'on_package_booked' );
+		}
 	}
 
 	/**
 	 * @param mixed $data Result data from AddCustomer.
 	 */
 	public static function on_customer_added( $data ): void {
-		if ( ! is_array( $data ) ) {
-			return;
+		try {
+			if ( ! is_array( $data ) ) {
+				return;
+			}
+
+			$user = $data['user'] ?? $data['customer'] ?? null;
+			if ( ! is_array( $user ) ) {
+				return;
+			}
+
+			$id    = isset( $user['id'] ) ? (int) $user['id'] : 0;
+			$email = isset( $user['email'] ) ? (string) $user['email'] : '';
+
+			AWCL_Linker::ensure_linked(
+				$id > 0 ? $id : null,
+				$email !== '' ? $email : null,
+				null
+			);
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'on_customer_added' );
 		}
-
-		$user = $data['user'] ?? $data['customer'] ?? null;
-		if ( ! is_array( $user ) ) {
-			return;
-		}
-
-		$id    = isset( $user['id'] ) ? (int) $user['id'] : 0;
-		$email = isset( $user['email'] ) ? (string) $user['email'] : '';
-
-		AWCL_Linker::ensure_linked(
-			$id > 0 ? $id : null,
-			$email !== '' ? $email : null,
-			null
-		);
 	}
 
 	/**
@@ -165,23 +208,27 @@ final class AWCL_Hooks {
 	 * @param int $user_id New WP user ID.
 	 */
 	public static function on_user_register( $user_id ): void {
-		$user_id = (int) $user_id;
-		if ( $user_id <= 0 ) {
-			return;
-		}
+		try {
+			$user_id = (int) $user_id;
+			if ( $user_id <= 0 ) {
+				return;
+			}
 
-		$user = get_user_by( 'id', $user_id );
-		if ( ! $user || AWCL_Linker::is_wp_user_blocked( $user ) ) {
-			return;
-		}
+			$user = get_user_by( 'id', $user_id );
+			if ( ! $user || AWCL_Linker::is_wp_user_blocked( $user ) ) {
+				return;
+			}
 
-		$email = strtolower( (string) $user->user_email );
-		if ( '' === $email ) {
-			return;
-		}
+			$email = strtolower( (string) $user->user_email );
+			if ( '' === $email ) {
+				return;
+			}
 
-		foreach ( AWCL_Database::get_unlinked_customer_ids_by_email( $email ) as $amelia_id ) {
-			AWCL_Linker::ensure_linked( $amelia_id, $email, $user_id );
+			foreach ( AWCL_Database::get_unlinked_customer_ids_by_email( $email ) as $amelia_id ) {
+				AWCL_Linker::ensure_linked( $amelia_id, $email, $user_id );
+			}
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'on_user_register' );
 		}
 	}
 
@@ -192,54 +239,59 @@ final class AWCL_Hooks {
 	 * @return mixed
 	 */
 	public static function expand_wp_users_picker( $wp_users ) {
-		if ( ! is_array( $wp_users ) ) {
-			$wp_users = array();
-		}
-
-		$existing_ids = array();
-		foreach ( $wp_users as $item ) {
-			if ( is_array( $item ) && isset( $item['value'] ) ) {
-				$existing_ids[ (int) $item['value'] ] = true;
-			}
-		}
-
-		$linked_ids = self::get_linked_external_ids();
-
-		$extra = get_users(
-			array(
-				'role'   => AWCL_Linker::ROLE_WC_CUSTOMER,
-				'fields' => array( 'ID', 'display_name', 'user_email' ),
-				'number' => 500,
-			)
-		);
-
-		foreach ( $extra as $user ) {
-			$id = (int) $user->ID;
-			if ( isset( $existing_ids[ $id ] ) || isset( $linked_ids[ $id ] ) ) {
-				continue;
-			}
-			if ( 1 === $id ) {
-				continue;
+		try {
+			if ( ! is_array( $wp_users ) ) {
+				$wp_users = array();
 			}
 
-			$wp_user = get_user_by( 'id', $id );
-			if ( $wp_user && AWCL_Linker::is_wp_user_blocked( $wp_user ) ) {
-				continue;
+			$existing_ids = array();
+			foreach ( $wp_users as $item ) {
+				if ( is_array( $item ) && isset( $item['value'] ) ) {
+					$existing_ids[ (int) $item['value'] ] = true;
+				}
 			}
 
-			$label = $user->display_name ? (string) $user->display_name : (string) $user->user_email;
-			if ( $user->user_email && false === strpos( $label, (string) $user->user_email ) ) {
-				$label .= ' (' . $user->user_email . ')';
-			}
+			$linked_ids = self::get_linked_external_ids();
 
-			$wp_users[] = array(
-				'value' => $id,
-				'label' => $label,
+			$extra = get_users(
+				array(
+					'role'   => AWCL_Linker::ROLE_WC_CUSTOMER,
+					'fields' => array( 'ID', 'display_name', 'user_email' ),
+					'number' => 500,
+				)
 			);
-			$existing_ids[ $id ] = true;
-		}
 
-		return $wp_users;
+			foreach ( $extra as $user ) {
+				$id = (int) $user->ID;
+				if ( isset( $existing_ids[ $id ] ) || isset( $linked_ids[ $id ] ) ) {
+					continue;
+				}
+				if ( 1 === $id ) {
+					continue;
+				}
+
+				$wp_user = get_user_by( 'id', $id );
+				if ( $wp_user && AWCL_Linker::is_wp_user_blocked( $wp_user ) ) {
+					continue;
+				}
+
+				$label = $user->display_name ? (string) $user->display_name : (string) $user->user_email;
+				if ( $user->user_email && false === strpos( $label, (string) $user->user_email ) ) {
+					$label .= ' (' . $user->user_email . ')';
+				}
+
+				$wp_users[] = array(
+					'value' => $id,
+					'label' => $label,
+				);
+				$existing_ids[ $id ] = true;
+			}
+
+			return $wp_users;
+		} catch ( Throwable $e ) {
+			self::log_throwable( $e, 'expand_wp_users_picker' );
+			return $wp_users;
+		}
 	}
 
 	/**

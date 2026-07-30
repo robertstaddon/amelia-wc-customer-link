@@ -4,8 +4,6 @@ WordPress plugin by [Abundant Designs](https://www.abundantdesigns.com) that com
 
 Amelia can auto-create WordPress users for **new** Amelia customers. Returning customers, shoppers who already have a WooCommerce `customer` account, and other edge cases often leave Amelia’s `externalId` empty. This plugin heals those links at booking time and provides admin Tools for backlog repair.
 
-Repository: [github.com/robertstaddon/amelia-wc-customer-link](https://github.com/robertstaddon/amelia-wc-customer-link)
-
 ## Requirements
 
 - WordPress **5.8+**
@@ -67,16 +65,6 @@ Dry-run or apply: create WP accounts for Amelia customers with no email match, a
 | `amelia_get_wp_users_filter` | Include WooCommerce customers in Amelia’s picker |
 
 Filter: `awcl_menu_capability` (default `amelia_read_settings`) controls Tools access.
-
-## Updates
-
-Plugin headers support both:
-
-- **Abundant Designs update server** via `Update URI`:  
-  `https://manage.abundantdesigns.com/wp-json/update-server/amelia-wc-customer-link/`
-- **[Git Updater](https://git-updater.com/)** via `GitHub Plugin URI` and `Primary Branch: main`
-
-Tag GitHub releases so the `Version` header matches the release.
 
 ## License
 
