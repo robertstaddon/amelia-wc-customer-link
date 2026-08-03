@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.2.1 — 2026-08-03
+
+### Fixed
+
+- Prevent Mailchimp for WooCommerce from demoting Amelia MailChimp subscribers to Non-subscribed / transactional when a WP user is auto-created: prime MF WC’s newsletter opt-in on `user_register` and sync `mailchimp_woocommerce_is_subscribed` after Amelia subscribe.
+
 ## 1.2.0 — 2026-08-03
 
 ### Added

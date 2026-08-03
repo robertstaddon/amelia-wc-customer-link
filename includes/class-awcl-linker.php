@@ -218,6 +218,10 @@ final class AWCL_Linker {
 
 		$role = get_role( self::ROLE_AMELIA_CUSTOMER ) ? self::ROLE_AMELIA_CUSTOMER : 'subscriber';
 
+		// When Amelia MailChimp subscribe is enabled, tell Mailchimp for WooCommerce
+		// this registration is an opt-in so it does not mark the user transactional.
+		AWCL_Mailchimp::prime_mf_wc_newsletter_post();
+
 		$user_id = wp_insert_user(
 			array(
 				'user_login'   => $email,

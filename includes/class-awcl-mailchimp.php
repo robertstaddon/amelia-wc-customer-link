@@ -14,6 +14,32 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class AWCL_Mailchimp {
 
 	/**
+	 * Prime Mailchimp for WooCommerce's user_register handler so new WP users are
+	 * treated as subscribed (prevents a later transactional / Non-subscribed sync).
+	 *
+	 * Harmless when Mailchimp for WooCommerce is not installed.
+	 */
+	public static function prime_mf_wc_newsletter_post(): void {
+		if ( ! AWCL_Admin::is_mailchimp_subscribe_on_customer_add_enabled() ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- not a form submit; signals MF WC opt-in on programmatic user create.
+		$_POST['mailchimp_woocommerce_newsletter'] = '1';
+	}
+
+	/**
+	 * Align Mailchimp for WooCommerce user meta when that plugin is present.
+	 */
+	public static function sync_mf_wc_subscribed_meta( int $wp_user_id ): void {
+		if ( $wp_user_id <= 0 || ! self::mailchimp_for_woocommerce_present() ) {
+			return;
+		}
+
+		update_user_meta( $wp_user_id, 'mailchimp_woocommerce_is_subscribed', '1' );
+	}
+
+	/**
 	 * Subscribe a customer using Amelia's MailChimp service when settings allow.
 	 *
 	 * Mirrors frontend booking behavior when subscribeToMailchimp is checked
@@ -61,6 +87,11 @@ final class AWCL_Mailchimp {
 
 			$payload = self::build_subscriber_payload( $customer, $email );
 			$mailchimp_service->addOrUpdateSubscriber( $email, $payload, true );
+
+			$wp_user_id = self::resolve_wp_user_id( $customer, $email );
+			if ( $wp_user_id > 0 ) {
+				self::sync_mf_wc_subscribed_meta( $wp_user_id );
+			}
 		} catch ( Throwable $e ) {
 			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
@@ -74,6 +105,37 @@ final class AWCL_Mailchimp {
 				);
 			}
 		}
+	}
+
+	/**
+	 * Whether Mailchimp for WooCommerce appears to be available.
+	 */
+	private static function mailchimp_for_woocommerce_present(): bool {
+		return function_exists( 'mailchimp_is_configured' )
+			|| class_exists( 'MailChimp_WooCommerce_MailChimpApi', false );
+	}
+
+	/**
+	 * @param array<string,mixed> $customer Amelia customer payload.
+	 */
+	private static function resolve_wp_user_id( array $customer, string $email ): int {
+		if ( ! empty( $customer['externalId'] ) ) {
+			$id = (int) $customer['externalId'];
+			if ( $id > 0 && get_user_by( 'id', $id ) ) {
+				return $id;
+			}
+		}
+
+		$amelia_id = isset( $customer['id'] ) ? (int) $customer['id'] : 0;
+		if ( $amelia_id > 0 ) {
+			$row = AWCL_Database::get_customer_by_id( $amelia_id );
+			if ( $row && null !== $row->externalId && (int) $row->externalId > 0 ) {
+				return (int) $row->externalId;
+			}
+		}
+
+		$user = get_user_by( 'email', $email );
+		return $user ? (int) $user->ID : 0;
 	}
 
 	/**

@@ -46,7 +46,7 @@ Open **Amelia → Customer Link**.
 
 - **Auto-create WordPress user** — Create a WP user when an Amelia customer is created if one doesn’t already exist and no WordPress user was selected (opt-in; default off).
 - **New-account email** — Send the WordPress new-account notification when that auto-create runs (default on until changed).
-- **MailChimp subscribe** — Subscribe the new Amelia customer to Amelia’s MailChimp list on customer add (opt-in; default off). Independent of WordPress auto-create.
+- **MailChimp subscribe** — Subscribe the new Amelia customer to Amelia’s MailChimp list on customer add (opt-in; default off). Independent of WordPress auto-create. When Mailchimp for WooCommerce is also active, AWCL marks the new WP user as subscribed there so MF WC sync does not demote the contact to Non-subscribed.
 
 Linking to an existing WordPress user by email always runs when safe, regardless of these toggles. If Amelia’s picker already selected or created a WP user, that link is left alone.
 
