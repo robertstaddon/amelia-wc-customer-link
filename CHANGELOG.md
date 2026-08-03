@@ -2,6 +2,20 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.2.0 — 2026-08-03
+
+### Added
+
+- Settings option to subscribe new Amelia customers to Amelia’s configured MailChimp list on `amelia_after_customer_added` (opt-in; default off).
+- Uses Amelia’s MailChimp service (`addOrUpdateSubscriber` with subscribed status), same as a checked frontend Subscribe checkbox. Requires Amelia MailChimp enabled, connected, and a list selected.
+
+## 1.1.0 — 2026-08-03
+
+### Added
+
+- Settings on **Amelia → Customer Link** to optionally create a WordPress user when an Amelia customer is added with no WP user selected and no matching account exists.
+- Setting to send (or skip) the WordPress new-account notification email for that auto-create path (default on until changed; auto-create itself defaults off).
+
 ## 1.0.1 — 2026-07-30
 
 ### Fixed

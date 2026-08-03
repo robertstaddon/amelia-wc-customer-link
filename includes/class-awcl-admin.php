@@ -1,6 +1,6 @@
 <?php
 /**
- * Admin UI: submenu under Amelia with customer-link Tools.
+ * Admin UI: submenu under Amelia with Settings and customer-link Tools.
  *
  * @package Amelia_WC_Customer_Link
  */
@@ -19,11 +19,18 @@ final class AWCL_Admin {
 
 	public const NOTICE_TRANSIENT = 'awcl_tools_notice_';
 
+	public const OPTION_AUTO_CREATE = 'awcl_auto_create_wp_on_customer_add';
+
+	public const OPTION_SEND_EMAIL = 'awcl_send_new_user_email_on_auto_create';
+
+	public const OPTION_MAILCHIMP_SUBSCRIBE = 'awcl_subscribe_mailchimp_on_customer_add';
+
 	/**
 	 * Register admin hooks.
 	 */
 	public static function register(): void {
 		add_action( 'admin_menu', array( __CLASS__, 'add_submenu' ), 100 );
+		add_action( 'admin_post_awcl_save_settings', array( __CLASS__, 'handle_save_settings' ) );
 		add_action( 'admin_post_awcl_link_by_email', array( __CLASS__, 'handle_link_by_email' ) );
 		add_action( 'admin_post_awcl_create_missing', array( __CLASS__, 'handle_create_missing' ) );
 	}
@@ -33,6 +40,32 @@ final class AWCL_Admin {
 	 */
 	public static function capability(): string {
 		return (string) apply_filters( 'awcl_menu_capability', 'amelia_read_settings' );
+	}
+
+	/**
+	 * Whether to auto-create a WP user when an Amelia customer is added with no match / no selection.
+	 */
+	public static function is_auto_create_enabled(): bool {
+		return 1 === (int) get_option( self::OPTION_AUTO_CREATE, 0 );
+	}
+
+	/**
+	 * Whether to send the WordPress new-user notification when auto-creating on customer add.
+	 * Defaults to true until the option has been saved.
+	 */
+	public static function should_send_new_user_email(): bool {
+		$raw = get_option( self::OPTION_SEND_EMAIL, null );
+		if ( null === $raw ) {
+			return true;
+		}
+		return 1 === (int) $raw;
+	}
+
+	/**
+	 * Whether to subscribe new Amelia customers to Amelia's MailChimp list on customer add.
+	 */
+	public static function is_mailchimp_subscribe_on_customer_add_enabled(): bool {
+		return 1 === (int) get_option( self::OPTION_MAILCHIMP_SUBSCRIBE, 0 );
 	}
 
 	/**
@@ -67,6 +100,28 @@ final class AWCL_Admin {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Save Settings checkboxes.
+	 */
+	public static function handle_save_settings(): void {
+		self::assert_can_run_tool( 'awcl_save_settings' );
+
+		update_option( self::OPTION_AUTO_CREATE, ! empty( $_POST['awcl_auto_create_wp_on_customer_add'] ) ? 1 : 0 );
+		update_option( self::OPTION_SEND_EMAIL, ! empty( $_POST['awcl_send_new_user_email_on_auto_create'] ) ? 1 : 0 );
+		update_option( self::OPTION_MAILCHIMP_SUBSCRIBE, ! empty( $_POST['awcl_subscribe_mailchimp_on_customer_add'] ) ? 1 : 0 );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'             => self::MENU_SLUG,
+					'settings-updated' => '1',
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
 	}
 
 	/**
@@ -176,6 +231,11 @@ final class AWCL_Admin {
 			$notice = null;
 		}
 
+		$settings_updated    = isset( $_GET['settings-updated'] ) && '1' === $_GET['settings-updated']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$auto_create         = self::is_auto_create_enabled();
+		$send_email          = self::should_send_new_user_email();
+		$mailchimp_subscribe = self::is_mailchimp_subscribe_on_customer_add_enabled();
+
 		?>
 		<div class="wrap">
 			<h1><?php echo esc_html( get_admin_page_title() ); ?></h1>
@@ -188,6 +248,100 @@ final class AWCL_Admin {
 				);
 				?>
 			</p>
+
+			<?php if ( $settings_updated ) : ?>
+				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Settings saved.', 'amelia-wc-customer-link' ); ?></p></div>
+			<?php endif; ?>
+
+			<?php if ( is_array( $notice ) ) : ?>
+				<?php self::render_tool_notice( $notice ); ?>
+			<?php endif; ?>
+
+			<h2><?php esc_html_e( 'Settings', 'amelia-wc-customer-link' ); ?></h2>
+			<p class="description">
+				<?php
+				esc_html_e(
+					'Controls what happens when a new Amelia customer is added from the Amelia backend. Linking to an existing WordPress user by email always runs when safe.',
+					'amelia-wc-customer-link'
+				);
+				?>
+			</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-bottom:1.5em;max-width:720px;">
+				<?php wp_nonce_field( 'awcl_save_settings' ); ?>
+				<input type="hidden" name="action" value="awcl_save_settings" />
+				<table class="form-table" role="presentation">
+					<tbody>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Auto-create WordPress user', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_auto_create_wp_on_customer_add"
+										value="1"
+										<?php checked( $auto_create ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Create WordPress user when an Amelia customer is created if one doesn’t already exist and no WordPress user account is selected',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'New-account email', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_send_new_user_email_on_auto_create"
+										value="1"
+										<?php checked( $send_email ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Send WordPress new-account notification email when that user is created',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'MailChimp subscribe', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_subscribe_mailchimp_on_customer_add"
+										value="1"
+										<?php checked( $mailchimp_subscribe ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Subscribe to Amelia MailChimp list when an Amelia customer is created',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+								<p class="description">
+									<?php
+									esc_html_e(
+										'Uses Amelia’s MailChimp integration (same as a checked Subscribe checkbox on the frontend). Requires MailChimp enabled, connected, and a list selected in Amelia. Independent of WordPress auto-create.',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</p>
+							</td>
+						</tr>
+					</tbody>
+				</table>
+				<?php submit_button( __( 'Save settings', 'amelia-wc-customer-link' ) ); ?>
+			</form>
+
+			<hr />
 
 			<h2><?php esc_html_e( 'Status', 'amelia-wc-customer-link' ); ?></h2>
 			<table class="widefat striped" style="max-width:720px;">
@@ -214,10 +368,6 @@ final class AWCL_Admin {
 					</tr>
 				</tbody>
 			</table>
-
-			<?php if ( is_array( $notice ) ) : ?>
-				<?php self::render_tool_notice( $notice ); ?>
-			<?php endif; ?>
 
 			<hr />
 

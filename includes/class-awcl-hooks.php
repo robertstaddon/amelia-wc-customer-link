@@ -192,11 +192,21 @@ final class AWCL_Hooks {
 			$id    = isset( $user['id'] ) ? (int) $user['id'] : 0;
 			$email = isset( $user['email'] ) ? (string) $user['email'] : '';
 
-			AWCL_Linker::ensure_linked(
+			$result = AWCL_Linker::ensure_linked(
 				$id > 0 ? $id : null,
 				$email !== '' ? $email : null,
 				null
 			);
+
+			if (
+				$id > 0
+				&& ( $result['message'] ?? '' ) === 'no_wp_user'
+				&& AWCL_Admin::is_auto_create_enabled()
+			) {
+				AWCL_Linker::create_and_link( $id, AWCL_Admin::should_send_new_user_email() );
+			}
+
+			AWCL_Mailchimp::maybe_subscribe_customer( $user );
 		} catch ( Throwable $e ) {
 			self::log_throwable( $e, 'on_customer_added' );
 		}
