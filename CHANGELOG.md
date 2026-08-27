@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.4.0 — 2026-08-26
+
+### Added
+
+- Prefill WooCommerce Checkout Blocks / Store API billing first name, last name, email, and phone from Amelia cart customer data when those fields are empty (always on; no Settings toggle). Classic checkout continues to use Amelia’s existing `woocommerce_checkout_get_value` handling.
+
 ## 1.3.2 — 2026-08-26
 
 ### Fixed
