@@ -31,7 +31,7 @@ Without replacing Amelia’s “automatically create Amelia Customer user” beh
 6. Expands Amelia’s WordPress user picker so WooCommerce `customer` users appear for manual linking.
 7. Optionally (Settings), when an Amelia customer is added with no WordPress user selected and no matching WP account exists, creates a WordPress user and links it. A separate setting controls whether to send the WordPress new-account notification email.
 8. Optionally (Settings), when an Amelia customer is added, subscribes them to Amelia’s configured MailChimp list using the same path as a checked frontend Subscribe checkbox. Requires Amelia MailChimp enabled, connected, and a list selected.
-9. Optionally (Settings), adds an optional Date of birth field to step-by-step and catalog booking widgets. The widget shows a native date input (browser year dropdown) instead of Amelia’s month calendar. The value is copied to Amelia’s native birthday before save (without overwriting an existing birthday), so Amelia greetings and MailChimp `BIRTHDAY` (month/day) can use it when the customer opted into the list.
+9. Optionally (Settings), adds an optional Date of birth field to step-by-step and catalog booking widgets. The widget shows a native date input (browser year dropdown) instead of Amelia’s month calendar. For existing Amelia customers, Confirm copies `customer.customFields` onto native Date of birth (fill-if-empty, without overwriting). WooCommerce checkout does not show a birthday field. If the widget MailChimp Subscribe box is checked, Confirm PATCHes the member to `subscribed`, then PATCHes the audience’s birthday merge fields (`MM/DD` or `Y-m-d` as required). Unchecked Subscribe does not write MailChimp Birthday. Place order does not send it.
 
 Safety skips:
 
@@ -50,7 +50,7 @@ Open **Amelia → Customer Link**.
 - **Auto-create WordPress user** — Create a WP user when an Amelia customer is created if one doesn’t already exist and no WordPress user was selected (opt-in; default off).
 - **New-account email** — Send the WordPress new-account notification when that auto-create runs (default on until changed).
 - **MailChimp subscribe** — Subscribe the new Amelia customer to Amelia’s MailChimp list on customer add (opt-in; default off). Independent of WordPress auto-create. When Mailchimp for WooCommerce is also active, AWCL marks the new WP user as subscribed there so MF WC sync does not demote the contact to Non-subscribed.
-- **Birthday collection** — Enable an optional Date of birth field on Amelia step-by-step and catalog booking widgets (opt-in; default off). Creates or reuses a customer Date Picker custom field; the widget uses a native date input so years like 1983 are easy to pick. Copies the value to native birthday before Amelia saves (does not overwrite an existing birthday). MailChimp gets month/day only if the customer opted into Amelia’s list. Requires Amelia Custom Fields. Disabling this setting does not delete the custom field.
+- **Birthday collection** — Enable an optional Date of birth field on Amelia step-by-step and catalog booking widgets (opt-in; default off). Creates or reuses a customer Date Picker custom field; the widget uses a native date input so years like 1983 are easy to pick. For existing Amelia customers, copies the Confirm custom-field date onto native birthday (does not overwrite an existing birthday). WooCommerce checkout does not show a birthday field. MailChimp Birthday is sent only when the widget Subscribe box is checked (PATCH `subscribed`, then PATCH the audience birthday merge fields). Requires Amelia Custom Fields. Disabling this setting does not delete the custom field.
 
 Linking to an existing WordPress user by email always runs when safe, regardless of these toggles. If Amelia’s picker already selected or created a WP user, that link is left alone.
 
@@ -71,7 +71,9 @@ Dry-run or apply: create WP accounts for Amelia customers with no email match, a
 | Hook | Purpose |
 |------|---------|
 | `woocommerce_cart_loaded_from_session` / `woocommerce_add_to_cart` | Copy Amelia cart customer onto empty WC billing fields so Checkout Blocks / Store API prefill like classic checkout |
-| `amelia_before_booking_added_filter` | Inject WC order user as `externalId` before save; copy widget birthday onto native `birthday` (when enabled) |
+| `wp_ajax_wpamelia_api` / `wp_ajax_nopriv_wpamelia_api` (priority 1) | On Amelia Confirm (`call=/payment/wc`), copy widget datepicker from `customer.customFields` onto native `birthday` (fill-if-empty) before Amelia’s handler; cache widget Subscribe for MailChimp |
+| `amelia_before_booking_added_filter` | Inject WC order user as `externalId` before save; copy widget birthday onto native `birthday` on Place order (fill-if-empty) |
+| `amelia_add_booking_to_wc_cart` | If Subscribe was checked on Confirm, PATCH MailChimp `subscribed` then the audience birthday merge fields |
 | `amelia_after_booking_added` | Heal after WC / frontend booking |
 | `amelia_after_appointment_booking_saved` | Heal appointment bookings |
 | `amelia_after_event_booking_saved` | Heal event bookings |

@@ -62,7 +62,7 @@ final class AWCL_Database {
 	}
 
 	/**
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,phone:string,externalId:?int,birthday:?string}|null
 	 */
 	public static function get_customer_by_id( int $id ) {
 		global $wpdb;
@@ -72,7 +72,7 @@ final class AWCL_Database {
 
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT id, email, firstName, lastName, externalId, birthday
+				'SELECT id, email, firstName, lastName, phone, externalId, birthday
 				FROM ' . self::users_table() . '
 				WHERE id = %d AND type = %s
 				LIMIT 1',
@@ -85,7 +85,7 @@ final class AWCL_Database {
 	}
 
 	/**
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,phone:string,externalId:?int,birthday:?string}|null
 	 */
 	public static function get_customer_by_email( string $email ) {
 		global $wpdb;
@@ -96,7 +96,7 @@ final class AWCL_Database {
 
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT id, email, firstName, lastName, externalId, birthday
+				'SELECT id, email, firstName, lastName, phone, externalId, birthday
 				FROM ' . self::users_table() . '
 				WHERE LOWER(TRIM(email)) = %s AND type = %s
 				LIMIT 1',
@@ -109,7 +109,7 @@ final class AWCL_Database {
 	}
 
 	/**
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,phone:string,externalId:?int,birthday:?string}|null
 	 */
 	public static function get_customer_by_phone( string $phone ) {
 		global $wpdb;
@@ -120,7 +120,7 @@ final class AWCL_Database {
 
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT id, email, firstName, lastName, externalId, birthday
+				'SELECT id, email, firstName, lastName, phone, externalId, birthday
 				FROM ' . self::users_table() . '
 				WHERE phone = %s AND type = %s
 				LIMIT 1',
@@ -145,20 +145,28 @@ final class AWCL_Database {
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
 		$sql = $wpdb->prepare(
 			'UPDATE ' . self::users_table() . '
-			SET birthday = STR_TO_DATE(%s, \'%%Y-%%m-%%d\')
+			SET birthday = %s
 			WHERE id = %d
 				AND type = %s
-				AND (birthday IS NULL OR birthday = %s OR birthday = %s)',
+				AND (birthday IS NULL OR CAST(birthday AS CHAR) IN (%s, %s))',
 			$ymd,
 			$amelia_id,
 			'customer',
 			'0000-00-00',
-			''
+			'0000-00-00 00:00:00'
 		);
 
 		$result = $wpdb->query( $sql );
 
 		return is_int( $result ) && $result > 0;
+	}
+
+	/**
+	 * Last $wpdb error after a birthday update (empty string if none).
+	 */
+	public static function last_error(): string {
+		global $wpdb;
+		return is_string( $wpdb->last_error ) ? $wpdb->last_error : '';
 	}
 
 	/**
@@ -440,7 +448,7 @@ final class AWCL_Database {
 
 	/**
 	 * @param mixed $row
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,phone:string,externalId:?int,birthday:?string}|null
 	 */
 	private static function normalize_customer_row( $row ) {
 		if ( ! is_object( $row ) || empty( $row->id ) ) {
@@ -454,6 +462,7 @@ final class AWCL_Database {
 			'email'      => (string) ( $row->email ?? '' ),
 			'firstName'  => (string) ( $row->firstName ?? '' ),
 			'lastName'   => (string) ( $row->lastName ?? '' ),
+			'phone'      => (string) ( $row->phone ?? '' ),
 			'externalId' => null !== $row->externalId && '' !== $row->externalId
 				? (int) $row->externalId
 				: null,

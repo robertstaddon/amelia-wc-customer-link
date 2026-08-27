@@ -18,6 +18,7 @@ final class AWCL_Hooks {
 	 */
 	public static function register(): void {
 		add_filter( 'amelia_before_booking_added_filter', array( AWCL_Birthday::class, 'inject_birthday_before_booking' ), 15, 1 );
+		add_action( 'amelia_add_booking_to_wc_cart', array( AWCL_Mailchimp::class, 'put_subscribe_after_cart' ), 20, 1 );
 		add_filter( 'amelia_before_booking_added_filter', array( __CLASS__, 'inject_external_id_before_booking' ), 20, 1 );
 
 		add_action( 'amelia_after_booking_added', array( __CLASS__, 'on_booking_added' ), 20, 1 );
@@ -40,6 +41,70 @@ final class AWCL_Hooks {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			error_log( sprintf( 'AWCL %s: %s in %s:%d', $context, $e->getMessage(), $e->getFile(), $e->getLine() ) );
 		}
+	}
+
+	/**
+	 * Stamp native birthday from Amelia Confirm JSON before Amelia’s WooCommerce handler.
+	 *
+	 * Stock Amelia does not run amelia_before_booking_added_filter on POST /payment/wc.
+	 * The original body has customer.customFields[id].value as Y-m-d.
+	 */
+	public static function stamp_birthday_on_amelia_ajax(): void {
+		try {
+			if ( ! self::is_amelia_wc_payment_call() ) {
+				return;
+			}
+
+			$call = self::amelia_call_param();
+			AWCL_Birthday::debug_log( sprintf( 'ajax hit v=%s call=%s', AWCL_VERSION, $call ) );
+
+			$raw = file_get_contents( 'php://input' );
+			if ( ! is_string( $raw ) || '' === $raw ) {
+				$raw = isset( $GLOBALS['HTTP_RAW_POST_DATA'] ) ? (string) $GLOBALS['HTTP_RAW_POST_DATA'] : '';
+			}
+
+			if ( '' === $raw ) {
+				AWCL_Birthday::debug_log( 'ajax skip empty_body' );
+				return;
+			}
+
+			$data = json_decode( $raw, true );
+			if ( ! is_array( $data ) ) {
+				AWCL_Birthday::debug_log( 'ajax skip json_fail ' . json_last_error_msg() );
+				return;
+			}
+
+			$injected = AWCL_Birthday::inject_birthday_before_booking( $data );
+			if ( is_array( $injected ) ) {
+				$data = $injected;
+			}
+			AWCL_Mailchimp::remember_confirm_from_payload( $data );
+		} catch ( Throwable $e ) {
+			AWCL_Birthday::fail_log( 'ajax exception ' . $e->getMessage() );
+			self::log_throwable( $e, 'stamp_birthday_on_amelia_ajax' );
+		}
+	}
+
+	/**
+	 * Amelia `call` query (e.g. /payment/wc).
+	 */
+	private static function amelia_call_param(): string {
+		$call = '';
+		if ( isset( $_GET['call'] ) && is_string( $_GET['call'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Amelia query flag, not a form we own.
+			$call = wp_unslash( $_GET['call'] );
+		} elseif ( isset( $_REQUEST['call'] ) && is_string( $_REQUEST['call'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$call = wp_unslash( $_REQUEST['call'] );
+		}
+
+		$call = rawurldecode( $call );
+		return is_string( $call ) ? $call : '';
+	}
+
+	/**
+	 * Whether this admin-ajax request is Amelia’s WooCommerce Confirm.
+	 */
+	private static function is_amelia_wc_payment_call(): bool {
+		return false !== strpos( self::amelia_call_param(), 'payment/wc' );
 	}
 
 	/**

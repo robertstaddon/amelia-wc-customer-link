@@ -13,6 +13,525 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class AWCL_Mailchimp {
 
+	/** @var bool Whether Confirm JSON was read this request. */
+	private static bool $confirm_seen = false;
+
+	/** @var bool Widget Subscribe checkbox from the original /payment/wc body. */
+	private static bool $confirm_subscribe = false;
+
+	/** @var string */
+	private static string $confirm_email = '';
+
+	/** @var string Y-m-d from widget CF / native stamp; empty if none. */
+	private static string $confirm_ymd = '';
+
+	/** @var bool */
+	private static bool $confirm_put_done = false;
+
+	/**
+	 * Remember Subscribe + email + birthday from Amelia Confirm JSON.
+	 *
+	 * Cart payloads may drop subscribeToMailchimp; call this from the ajax stamp hook.
+	 *
+	 * @param array<string,mixed> $data Original /payment/wc body (after birthday inject).
+	 */
+	public static function remember_confirm_from_payload( array $data ): void {
+		self::$confirm_seen      = true;
+		self::$confirm_subscribe = self::payload_subscribe_checked( $data );
+
+		$customer = isset( $data['bookings'][0]['customer'] ) && is_array( $data['bookings'][0]['customer'] )
+			? $data['bookings'][0]['customer']
+			: array();
+
+		$email = isset( $customer['email'] ) ? strtolower( trim( (string) $customer['email'] ) ) : '';
+		if ( is_email( $email ) ) {
+			self::$confirm_email = $email;
+		}
+
+		$ymd = AWCL_Database::normalize_ymd( isset( $customer['birthday'] ) ? (string) $customer['birthday'] : '' );
+		if ( '' !== $ymd ) {
+			self::$confirm_ymd = $ymd;
+		}
+
+		AWCL_Birthday::debug_log(
+			sprintf(
+				'ajax subscribe=%s email=%s ymd=%s',
+				self::$confirm_subscribe ? '1' : '0',
+				self::$confirm_email,
+				self::$confirm_ymd
+			)
+		);
+	}
+
+	/**
+	 * After native birthday is stamped, PATCH Mailchimp subscribed, then BIRTHDAY.
+	 *
+	 * Only when the widget Subscribe box was checked. Combined status+BIRTHDAY
+	 * PATCHes drop the merge field; two calls are required. Birthday is not
+	 * written if they stay Non-subscribed.
+	 *
+	 * @param mixed $data WooCommerce cart appointment payload.
+	 */
+	public static function put_subscribe_after_cart( $data ): void {
+		try {
+			self::put_subscribe_once( is_array( $data ) ? $data : array() );
+		} catch ( Throwable $e ) {
+			AWCL_Birthday::fail_log( 'mailchimp_put_failed exception ' . $e->getMessage() );
+		}
+	}
+
+	/**
+	 * @param array<string,mixed> $data
+	 */
+	private static function put_subscribe_once( array $data ): void {
+		if ( self::$confirm_put_done ) {
+			return;
+		}
+		self::$confirm_put_done = true;
+
+		$subscribe = self::$confirm_seen ? self::$confirm_subscribe : self::payload_subscribe_checked( $data );
+		if ( ! $subscribe ) {
+			AWCL_Birthday::debug_log( 'mailchimp skip no_subscribe' );
+			return;
+		}
+
+		$email = self::$confirm_email;
+		if ( '' === $email && isset( $data['bookings'][0]['customer']['email'] ) ) {
+			$email = strtolower( trim( (string) $data['bookings'][0]['customer']['email'] ) );
+		}
+		if ( '' === $email || ! is_email( $email ) ) {
+			AWCL_Birthday::debug_log( 'mailchimp skip no_email' );
+			return;
+		}
+
+		$ymd = self::$confirm_ymd;
+		$row = AWCL_Database::get_customer_by_email( $email );
+		if ( $row && is_string( $row->birthday ) && '' !== $row->birthday ) {
+			$ymd = $row->birthday;
+		}
+		$ymd = AWCL_Database::normalize_ymd( $ymd );
+		if ( '' === $ymd ) {
+			AWCL_Birthday::debug_log( 'mailchimp skip no_date ' . $email );
+			return;
+		}
+
+		if ( null === self::mailchimp_api_creds() ) {
+			AWCL_Birthday::fail_log( 'mailchimp skip no_credentials' );
+			return;
+		}
+
+		$body = array(
+			'email_address' => $email,
+			'status'        => 'subscribed',
+		);
+
+		AWCL_Birthday::debug_log( 'mailchimp_patch ' . $email . ' ' . $ymd );
+		$result = self::mailchimp_member_request( 'PATCH', $email, $body );
+
+		if ( ! $result['ok'] && 404 === $result['code'] ) {
+			AWCL_Birthday::debug_log( 'mailchimp_patch retry put ' . $email );
+			$result = self::mailchimp_member_request( 'PUT', $email, $body );
+		}
+
+		if ( ! $result['ok'] && self::response_wants_pending( $result['snippet'] ) ) {
+			AWCL_Birthday::debug_log( 'mailchimp_patch retry pending ' . $email );
+			$body['status'] = 'pending';
+			$result         = self::mailchimp_member_request( 'PATCH', $email, $body );
+		}
+
+		if ( ! $result['ok'] ) {
+			AWCL_Birthday::fail_log(
+				'mailchimp_patch_failed ' . $email
+				. ' http=' . (string) $result['code']
+				. ' body=' . $result['snippet']
+			);
+		}
+
+		$status = $result['status'];
+		if ( $result['ok'] && ! in_array( $status, array( 'subscribed', 'pending' ), true ) ) {
+			$status = 'subscribed';
+		}
+
+		if ( ! in_array( $status, array( 'subscribed', 'pending' ), true ) ) {
+			AWCL_Birthday::fail_log( 'mailchimp_put_failed ' . $email . ' status=' . $status );
+			return;
+		}
+
+		self::patch_birthday_merge_fields( $email, $ymd );
+		AWCL_Birthday::debug_log( 'mailchimp_put_ok ' . $email . ' status=' . $status );
+
+		if ( ! $row ) {
+			return;
+		}
+
+		$wp_user_id = self::resolve_wp_user_id(
+			array(
+				'email'      => $email,
+				'externalId' => $row->externalId,
+				'id'         => $row->id,
+			),
+			$email
+		);
+		if ( $wp_user_id > 0 ) {
+			self::sync_mf_wc_subscribed_meta( $wp_user_id );
+		}
+	}
+
+	/**
+	 * @param array<string,mixed> $data Amelia booking payload.
+	 */
+	private static function payload_subscribe_checked( array $data ): bool {
+		$flag = $data['bookings'][0]['customer']['subscribeToMailchimp'] ?? null;
+		if ( true === $flag || 1 === $flag || '1' === $flag ) {
+			return true;
+		}
+
+		return is_string( $flag ) && 'true' === strtolower( $flag );
+	}
+
+	/**
+	 * Amelia Mailchimp service when the feature is enabled, or null.
+	 *
+	 * @return object|null
+	 */
+	private static function get_mailchimp_service() {
+		$container = self::get_amelia_container();
+		if ( null === $container ) {
+			return null;
+		}
+
+		$settings_service = $container->get( 'domain.settings.service' );
+		if ( ! is_object( $settings_service ) || ! method_exists( $settings_service, 'isFeatureEnabled' ) ) {
+			return null;
+		}
+
+		if ( ! $settings_service->isFeatureEnabled( 'mailchimp' ) ) {
+			return null;
+		}
+
+		$mailchimp_service = $container->get( 'infrastructure.mailchimp.service' );
+		if ( ! is_object( $mailchimp_service ) || ! method_exists( $mailchimp_service, 'addOrUpdateSubscriber' ) ) {
+			return null;
+		}
+
+		return $mailchimp_service;
+	}
+
+	/**
+	 * @return array{token:string,server:string,list:string}|null
+	 */
+	private static function mailchimp_api_creds(): ?array {
+		$raw = get_option( 'amelia_settings' );
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return null;
+		}
+
+		$settings = json_decode( $raw, true );
+		if ( ! is_array( $settings ) ) {
+			return null;
+		}
+
+		$mailchimp = $settings['mailchimp'] ?? null;
+		if ( ! is_array( $mailchimp ) ) {
+			return null;
+		}
+
+		$token  = isset( $mailchimp['accessToken'] ) ? (string) $mailchimp['accessToken'] : '';
+		$server = isset( $mailchimp['server'] ) ? (string) $mailchimp['server'] : '';
+		$list   = isset( $mailchimp['list'] ) ? (string) $mailchimp['list'] : '';
+		if ( '' === $token || '' === $server || '' === $list ) {
+			return null;
+		}
+
+		return array(
+			'token'  => $token,
+			'server' => $server,
+			'list'   => $list,
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $body JSON body. Ignored for GET.
+	 * @return array{ok:bool,code:int,status:string,snippet:string,merge:array<string,mixed>}
+	 */
+	private static function mailchimp_member_request( string $method, string $email, array $body = array() ): array {
+		$empty = array(
+			'ok'      => false,
+			'code'    => 0,
+			'status'  => '',
+			'snippet' => '',
+			'merge'   => array(),
+		);
+
+		$creds = self::mailchimp_api_creds();
+		if ( null === $creds ) {
+			$empty['snippet'] = 'no_credentials';
+			return $empty;
+		}
+
+		$hash = md5( strtolower( $email ) );
+		$url  = 'https://' . $creds['server'] . '.api.mailchimp.com/3.0/lists/' . rawurlencode( $creds['list'] ) . '/members/' . $hash;
+
+		$args = array(
+			'method'  => $method,
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $creds['token'],
+				'Content-Type'  => 'application/json',
+			),
+			'timeout' => 30,
+		);
+
+		if ( 'GET' !== strtoupper( $method ) ) {
+			$json = wp_json_encode( $body );
+			if ( false === $json ) {
+				$empty['snippet'] = 'json_encode_failed';
+				return $empty;
+			}
+			$args['body'] = $json;
+		}
+
+		$response = wp_remote_request( $url, $args );
+
+		if ( is_wp_error( $response ) ) {
+			$empty['snippet'] = $response->get_error_message();
+			return $empty;
+		}
+
+		$code    = (int) wp_remote_retrieve_response_code( $response );
+		$raw     = (string) wp_remote_retrieve_body( $response );
+		$decoded = json_decode( $raw, true );
+		$status  = ( is_array( $decoded ) && isset( $decoded['status'] ) && is_string( $decoded['status'] ) )
+			? $decoded['status']
+			: '';
+		$merge   = ( is_array( $decoded ) && isset( $decoded['merge_fields'] ) && is_array( $decoded['merge_fields'] ) )
+			? $decoded['merge_fields']
+			: array();
+
+		return array(
+			'ok'      => $code >= 200 && $code < 300,
+			'code'    => $code,
+			'status'  => $status,
+			'snippet' => self::mailchimp_error_snippet( $decoded, $raw ),
+			'merge'   => $merge,
+		);
+	}
+
+	/**
+	 * @param mixed $decoded
+	 */
+	private static function mailchimp_error_snippet( $decoded, string $raw ): string {
+		if ( is_array( $decoded ) ) {
+			$bits = array();
+			if ( ! empty( $decoded['title'] ) && is_scalar( $decoded['title'] ) ) {
+				$bits[] = (string) $decoded['title'];
+			}
+			if ( ! empty( $decoded['detail'] ) && is_scalar( $decoded['detail'] ) ) {
+				$bits[] = (string) $decoded['detail'];
+			}
+			if ( ! empty( $decoded['errors'] ) && is_array( $decoded['errors'] ) ) {
+				$encoded = wp_json_encode( $decoded['errors'] );
+				if ( is_string( $encoded ) ) {
+					$bits[] = $encoded;
+				}
+			}
+			if ( array() !== $bits ) {
+				return self::truncate_log( implode( ' | ', $bits ) );
+			}
+		}
+
+		$flat = preg_replace( '/\s+/', ' ', $raw );
+		return self::truncate_log( is_string( $flat ) ? $flat : $raw );
+	}
+
+	private static function response_wants_pending( string $snippet ): bool {
+		$hay = strtolower( $snippet );
+		return false !== strpos( $hay, 'pending' )
+			|| false !== strpos( $hay, 'double opt' )
+			|| false !== strpos( $hay, 'double-opt' )
+			|| false !== strpos( $hay, 'compliance state' )
+			|| false !== strpos( $hay, 'cannot be subscribed' );
+	}
+
+	private static function ymd_to_mailchimp_birthday( string $ymd ): string {
+		$parsed = DateTime::createFromFormat( '!Y-m-d', $ymd );
+		if ( ! $parsed instanceof DateTime ) {
+			return '';
+		}
+
+		return $parsed->format( 'm/d' );
+	}
+
+	/**
+	 * Second PATCH: birthday merge fields only. Status+merge on one request drops the date.
+	 *
+	 * Uses the audience's `birthday` (MM/DD) and birth-named `date` (Y-m-d) tags.
+	 * Catalog is cached so Confirm is not a merge-fields GET every time.
+	 */
+	private static function patch_birthday_merge_fields( string $email, string $ymd ): void {
+		$md = self::ymd_to_mailchimp_birthday( $ymd );
+		if ( '' === $md ) {
+			return;
+		}
+
+		$targets = self::list_birthday_merge_targets();
+		$merge   = array();
+		$sent    = array();
+		foreach ( $targets as $target ) {
+			$tag   = $target['tag'];
+			$type  = $target['type'];
+			$value = ( 'date' === $type ) ? $ymd : $md;
+			$merge[ $tag ] = $value;
+			$sent[]        = $tag . ':' . $type . '=' . $value;
+		}
+
+		if ( array() === $merge ) {
+			return;
+		}
+
+		AWCL_Birthday::debug_log( 'mailchimp_birthday_patch ' . $email . ' ' . implode( ',', $sent ) );
+		$result = self::mailchimp_member_request(
+			'PATCH',
+			$email,
+			array(
+				'merge_fields' => $merge,
+			)
+		);
+
+		$returned = array();
+		foreach ( array_keys( $merge ) as $tag ) {
+			$got = $result['merge'][ $tag ] ?? '';
+			if ( is_array( $got ) ) {
+				$encoded = wp_json_encode( $got );
+				$got     = is_string( $encoded ) ? $encoded : '';
+			}
+			$returned[] = $tag . '=' . (string) $got;
+		}
+
+		if ( ! $result['ok'] ) {
+			AWCL_Birthday::fail_log(
+				'mailchimp_birthday_patch_failed ' . $email
+				. ' http=' . (string) $result['code']
+				. ' body=' . $result['snippet']
+			);
+			return;
+		}
+
+		$stored = false;
+		foreach ( array_keys( $merge ) as $tag ) {
+			$got = $result['merge'][ $tag ] ?? '';
+			if ( is_string( $got ) && '' !== $got ) {
+				$stored = true;
+				break;
+			}
+			if ( is_array( $got ) && array() !== $got ) {
+				$stored = true;
+				break;
+			}
+		}
+
+		if ( ! $stored ) {
+			AWCL_Birthday::fail_log(
+				'mailchimp_birthday_empty ' . $email . ' sent=' . implode( ',', $sent )
+				. ' returned=' . implode( ',', $returned )
+			);
+			return;
+		}
+
+		AWCL_Birthday::debug_log( 'mailchimp_birthday_returned ' . $email . ' ' . implode( ',', $returned ) );
+	}
+
+	/**
+	 * Audience merge fields that hold a birthday (type birthday, or date named like birthday).
+	 *
+	 * @return list<array{tag:string,type:string}>
+	 */
+	private static function list_birthday_merge_targets(): array {
+		$cached = get_transient( 'awcl_mc_birthday_tags' );
+		if ( is_array( $cached ) && array() !== $cached ) {
+			$ok = true;
+			foreach ( $cached as $row ) {
+				if ( ! is_array( $row ) || empty( $row['tag'] ) || empty( $row['type'] ) ) {
+					$ok = false;
+					break;
+				}
+			}
+			if ( $ok ) {
+				return $cached;
+			}
+		}
+
+		$fallback = array(
+			array(
+				'tag'  => 'BIRTHDAY',
+				'type' => 'birthday',
+			),
+		);
+
+		$creds = self::mailchimp_api_creds();
+		if ( null === $creds ) {
+			return $fallback;
+		}
+
+		$url      = 'https://' . $creds['server'] . '.api.mailchimp.com/3.0/lists/'
+			. rawurlencode( $creds['list'] ) . '/merge-fields?count=100';
+		$response = wp_remote_get(
+			$url,
+			array(
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $creds['token'],
+				),
+				'timeout' => 30,
+			)
+		);
+
+		$fields = array();
+		if ( ! is_wp_error( $response ) && 200 === (int) wp_remote_retrieve_response_code( $response ) ) {
+			$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+			if ( is_array( $body ) && isset( $body['merge_fields'] ) && is_array( $body['merge_fields'] ) ) {
+				$fields = $body['merge_fields'];
+			}
+		}
+
+		$found = array();
+		foreach ( $fields as $field ) {
+			if ( ! is_array( $field ) ) {
+				continue;
+			}
+			$tag  = isset( $field['tag'] ) ? strtoupper( (string) $field['tag'] ) : '';
+			$type = isset( $field['type'] ) ? strtolower( (string) $field['type'] ) : '';
+			$name = isset( $field['name'] ) ? strtolower( (string) $field['name'] ) : '';
+			if ( '' === $tag ) {
+				continue;
+			}
+			$is_birth_name = false !== strpos( $name, 'birth' )
+				|| 'dob' === $name
+				|| false !== strpos( $name, 'date of birth' );
+			if ( 'birthday' === $type || ( 'date' === $type && $is_birth_name ) ) {
+				$found[] = array(
+					'tag'  => $tag,
+					'type' => 'birthday' === $type ? 'birthday' : 'date',
+				);
+			}
+		}
+
+		if ( array() === $found ) {
+			$found = $fallback;
+		}
+
+		set_transient( 'awcl_mc_birthday_tags', $found, 12 * HOUR_IN_SECONDS );
+
+		return $found;
+	}
+
+	private static function truncate_log( string $text ): string {
+		$text = trim( $text );
+		if ( strlen( $text ) <= 500 ) {
+			return $text;
+		}
+
+		return substr( $text, 0, 497 ) . '...';
+	}
+
 	/**
 	 * Prime Mailchimp for WooCommerce's user_register handler so new WP users are
 	 * treated as subscribed (prevents a later transactional / Non-subscribed sync).
@@ -66,22 +585,8 @@ final class AWCL_Mailchimp {
 		}
 
 		try {
-			$container = self::get_amelia_container();
-			if ( null === $container ) {
-				return;
-			}
-
-			$settings_service = $container->get( 'domain.settings.service' );
-			if ( ! is_object( $settings_service ) || ! method_exists( $settings_service, 'isFeatureEnabled' ) ) {
-				return;
-			}
-
-			if ( ! $settings_service->isFeatureEnabled( 'mailchimp' ) ) {
-				return;
-			}
-
-			$mailchimp_service = $container->get( 'infrastructure.mailchimp.service' );
-			if ( ! is_object( $mailchimp_service ) || ! method_exists( $mailchimp_service, 'addOrUpdateSubscriber' ) ) {
+			$mailchimp_service = self::get_mailchimp_service();
+			if ( null === $mailchimp_service ) {
 				return;
 			}
 
@@ -142,24 +647,7 @@ final class AWCL_Mailchimp {
 	 * Cheap check that Amelia has stored MailChimp connection + list before booting the container.
 	 */
 	private static function amelia_mailchimp_credentials_present(): bool {
-		$raw = get_option( 'amelia_settings' );
-		if ( ! is_string( $raw ) || '' === $raw ) {
-			return false;
-		}
-
-		$settings = json_decode( $raw, true );
-		if ( ! is_array( $settings ) ) {
-			return false;
-		}
-
-		$mailchimp = $settings['mailchimp'] ?? null;
-		if ( ! is_array( $mailchimp ) ) {
-			return false;
-		}
-
-		return ! empty( $mailchimp['accessToken'] )
-			&& ! empty( $mailchimp['list'] )
-			&& ! empty( $mailchimp['server'] );
+		return null !== self::mailchimp_api_creds();
 	}
 
 	/**
@@ -179,7 +667,7 @@ final class AWCL_Mailchimp {
 			return null;
 		}
 
-		$resolved = require $path;
+		$resolved  = require $path;
 		$container = is_object( $resolved ) ? $resolved : null;
 
 		return $container;

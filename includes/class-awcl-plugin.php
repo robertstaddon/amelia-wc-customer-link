@@ -39,6 +39,10 @@ final class AWCL_Plugin {
 
 		add_action( 'plugins_loaded', array( $this, 'on_plugins_loaded' ), 20 );
 		add_action( 'admin_notices', array( $this, 'maybe_dependency_notice' ) );
+
+		// Confirm ajax must be registered even if Amelia detection on plugins_loaded is late.
+		add_action( 'wp_ajax_wpamelia_api', array( AWCL_Hooks::class, 'stamp_birthday_on_amelia_ajax' ), 1 );
+		add_action( 'wp_ajax_nopriv_wpamelia_api', array( AWCL_Hooks::class, 'stamp_birthday_on_amelia_ajax' ), 1 );
 	}
 
 	/**

@@ -96,18 +96,28 @@ final class AWCL_Birthday {
 	}
 
 	/**
-	 * Copy widget datepicker onto native birthday before Amelia creates/loads the customer.
+	 * Copy widget datepicker onto native birthday (fill-if-empty).
 	 *
-	 * @param mixed $data Amelia booking payload.
+	 * On WooCommerce Confirm the original JSON has the date on customer.customFields.
+	 * Later cart payloads may only have it in cacheData.
+	 *
+	 * @param mixed $data Amelia booking or WooCommerce cart payload.
 	 * @return mixed
 	 */
 	public static function inject_birthday_before_booking( $data ) {
 		try {
-			if ( ! AWCL_Admin::is_birthday_collection_enabled() || ! is_array( $data ) ) {
+			if ( ! AWCL_Admin::is_birthday_collection_enabled() ) {
+				self::debug_log( 'skip collection_disabled' );
+				return $data;
+			}
+
+			if ( ! is_array( $data ) ) {
+				self::debug_log( 'skip not_array' );
 				return $data;
 			}
 
 			if ( empty( $data['bookings'][0]['customer'] ) || ! is_array( $data['bookings'][0]['customer'] ) ) {
+				self::debug_log( 'skip no_customer_blob keys=' . implode( ',', array_keys( $data ) ) );
 				return $data;
 			}
 
@@ -120,11 +130,40 @@ final class AWCL_Birthday {
 			}
 
 			$customer     = $data['bookings'][0]['customer'];
+			$email        = isset( $customer['email'] ) ? strtolower( trim( (string) $customer['email'] ) ) : '';
 			$from_payload = self::parse_ymd( $customer['birthday'] ?? null );
-			$from_field   = $cf_id > 0 ? self::parse_ymd( self::custom_field_value( $customer, $cf_id ) ) : '';
-			$ymd          = '' !== $from_payload ? $from_payload : $from_field;
+			$from_field   = '';
+			if ( $cf_id > 0 ) {
+				$from_field = self::parse_ymd( self::custom_field_value( $customer, $cf_id ) );
+				if ( '' === $from_field ) {
+					$from_field = self::parse_ymd(
+						self::custom_fields_blob_value( $data['bookings'][0]['customFields'] ?? null, $cf_id )
+					);
+				}
+				if ( '' === $from_field ) {
+					$from_field = self::parse_ymd(
+						self::custom_fields_blob_value( $data['allCustomFields'] ?? null, $cf_id )
+					);
+				}
+				if ( '' === $from_field ) {
+					$from_field = self::ymd_from_cache_data( $data, $cf_id );
+				}
+			}
+			$ymd = '' !== $from_payload ? $from_payload : $from_field;
+
+			self::debug_log(
+				sprintf(
+					'inject cf_id=%d email=%s from_payload=%s from_field=%s ymd=%s',
+					$cf_id,
+					$email,
+					$from_payload,
+					$from_field,
+					$ymd
+				)
+			);
 
 			if ( '' === $ymd ) {
+				self::debug_log( 'no_date' . ( '' !== $email ? ' ' . $email : '' ) );
 				return $data;
 			}
 
@@ -133,9 +172,29 @@ final class AWCL_Birthday {
 			}
 
 			$existing = self::existing_customer( $customer );
-			if ( $existing && empty( $existing->birthday ) ) {
-				AWCL_Database::set_birthday_if_empty( (int) $existing->id, $ymd );
+			if ( ! $existing ) {
+				self::debug_log( 'no_customer ' . $email . ' ' . $ymd );
+				return $data;
 			}
+
+			self::debug_log(
+				sprintf(
+					'existing id=%d birthday=%s',
+					(int) $existing->id,
+					null === $existing->birthday ? 'null' : (string) $existing->birthday
+				)
+			);
+
+			if ( ! empty( $existing->birthday ) ) {
+				self::debug_log( 'already_set ' . $email . ' ' . $ymd );
+				return $data;
+			}
+
+			$updated = AWCL_Database::set_birthday_if_empty( (int) $existing->id, $ymd );
+			self::debug_log(
+				( $updated ? 'stamped ' : 'update_failed ' ) . $email . ' ' . $ymd
+				. ' db=' . AWCL_Database::last_error()
+			);
 
 			return $data;
 		} catch ( Throwable $e ) {
@@ -226,7 +285,14 @@ final class AWCL_Birthday {
 	 * @return mixed
 	 */
 	private static function custom_field_value( array $customer, int $cf_id ) {
-		$fields = $customer['customFields'] ?? null;
+		return self::custom_fields_blob_value( $customer['customFields'] ?? null, $cf_id );
+	}
+
+	/**
+	 * @param mixed $fields Custom fields array or JSON string.
+	 * @return mixed
+	 */
+	private static function custom_fields_blob_value( $fields, int $cf_id ) {
 		if ( is_string( $fields ) ) {
 			$decoded = json_decode( $fields, true );
 			$fields  = is_array( $decoded ) ? $decoded : null;
@@ -245,8 +311,47 @@ final class AWCL_Birthday {
 	}
 
 	/**
+	 * Widget datepicker after Amelia rebuilds the WC cart payload (customer CFs stripped from bookings).
+	 *
+	 * @param array<string,mixed> $data WooCommerce cart appointment payload.
+	 */
+	private static function ymd_from_cache_data( array $data, int $cf_id ): string {
+		$cache = $data['cacheData'] ?? null;
+		if ( is_string( $cache ) ) {
+			$decoded = json_decode( $cache, true );
+			$cache   = is_array( $decoded ) ? $decoded : null;
+		}
+
+		if ( ! is_array( $cache ) ) {
+			return '';
+		}
+
+		$request = isset( $cache['request'] ) && is_array( $cache['request'] ) ? $cache['request'] : $cache;
+
+		$blobs = array();
+		if ( isset( $request['state']['appointment']['bookings'][0]['customFields'] ) ) {
+			$blobs[] = $request['state']['appointment']['bookings'][0]['customFields'];
+		}
+		if ( isset( $request['appointment']['bookings'][0]['customFields'] ) ) {
+			$blobs[] = $request['appointment']['bookings'][0]['customFields'];
+		}
+		if ( isset( $request['state']['customFields']['customFields'] ) ) {
+			$blobs[] = $request['state']['customFields']['customFields'];
+		}
+
+		foreach ( $blobs as $blob ) {
+			$ymd = self::parse_ymd( self::custom_fields_blob_value( $blob, $cf_id ) );
+			if ( '' !== $ymd ) {
+				return $ymd;
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * @param array<string,mixed> $customer Booking customer payload.
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,phone:string,externalId:?int,birthday:?string}|null
 	 */
 	private static function existing_customer( array $customer ) {
 		$id = isset( $customer['id'] ) ? (int) $customer['id'] : 0;
@@ -271,6 +376,26 @@ final class AWCL_Birthday {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Trace when WP_DEBUG is on.
+	 */
+	public static function debug_log( string $message ): void {
+		if ( ! defined( 'WP_DEBUG' ) || ! WP_DEBUG ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		error_log( 'AWCL birthday: ' . $message );
+	}
+
+	/**
+	 * Always log Mailchimp / Confirm failures.
+	 */
+	public static function fail_log( string $message ): void {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		error_log( 'AWCL birthday: ' . $message );
 	}
 
 	private static function log_throwable( Throwable $e, string $context ): void {

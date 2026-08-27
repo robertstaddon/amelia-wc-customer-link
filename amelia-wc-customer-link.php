@@ -3,7 +3,7 @@
  * Plugin Name:       Amelia WooCommerce Customer Link
  * Plugin URI:        https://github.com/robertstaddon/amelia-wc-customer-link
  * Description:       Complements Amelia Booking by linking Amelia customers to existing WordPress / WooCommerce user accounts when Amelia leaves them unlinked.
- * Version:           1.4.0
+ * Version:           1.5.2
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Abundant Designs
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'AWCL_VERSION', '1.4.0' );
+define( 'AWCL_VERSION', '1.5.2' );
 define( 'AWCL_PLUGIN_FILE', __FILE__ );
 define( 'AWCL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 

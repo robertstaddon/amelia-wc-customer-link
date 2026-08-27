@@ -373,7 +373,7 @@ final class AWCL_Admin {
 								<p class="description">
 									<?php
 									esc_html_e(
-										'Adds an optional Date of birth field to Amelia step-by-step and catalog booking widgets (customer custom field). The widget uses a native date input (browser year dropdown). The value is copied to Amelia’s native birthday so greetings work, and MailChimp receives month/day if the customer opted into Amelia’s list. Requires Amelia Custom Fields. Turning this off does not delete the custom field.',
+										'Adds an optional Date of birth field to Amelia step-by-step and catalog booking widgets (customer custom field). The widget uses a native date input (browser year dropdown). For existing Amelia customers, Confirm copies the date onto native Date of birth (fill-if-empty; does not overwrite). WooCommerce checkout does not show a birthday field. Requires Amelia Custom Fields. Turning this off does not delete the custom field.',
 										'amelia-wc-customer-link'
 									);
 									?>

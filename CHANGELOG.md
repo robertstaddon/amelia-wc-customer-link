@@ -2,6 +2,80 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.5.2 — 2026-08-27
+
+### Changed
+
+- Confirm MailChimp skips (`no_subscribe`, `no_email`, `no_date`) are `WP_DEBUG` traces again so unchecked Subscribe and checkout’s second add-to-cart do not spam the error log. Status PATCH no longer GETs the member on failure; birthday is skipped if they are not `subscribed`/`pending`. Subscribe is read only from `bookings[0].customer.subscribeToMailchimp`. Confirm ajax debug is a short `v=` / `call=` line (no body length, content type, or custom-field JSON).
+
+## 1.5.1 — 2026-08-27
+
+### Fixed
+
+- Confirm MailChimp birthday write no longer depends on the status PATCH returning a string `status` or on bundling FNAME/LNAME/PHONE (a rejected phone can skip the birthday PATCH). Status PATCH is status-only; if that response is empty or fails, one member GET decides whether they are `subscribed`/`pending`. Birthday PATCH uses the audience’s `birthday` / birth-named `date` tags (catalog cached 12 hours). Skips and empty Mailchimp birthday responses always log.
+
+## 1.5.0 — 2026-08-27
+
+### Changed
+
+- Confirm MailChimp is two PATCHes when Subscribe is checked: `status: subscribed` (pending retry on compliance/DOI), then `BIRTHDAY` as `MM/DD`. No merge-fields catalog GET, no member GET, no Amelia container boot on Confirm.
+- Birthday inject on Confirm is ajax-only; Place order still uses `amelia_before_booking_added_filter`. Cart backup injects removed.
+- Debug traces require `WP_DEBUG`. Mailchimp failures still write `AWCL birthday:` to the error log. Non-`/payment/wc` ajax is silent.
+
+## 1.4.9 — 2026-08-27
+
+### Fixed
+
+- After Mailchimp status is `subscribed`/`pending`, PATCH birthday merge fields in a second request (status+merge on one PATCH can apply status and drop `BIRTHDAY`). Uses the audience’s `birthday` (MM/DD) and birth-named `date` (Y-m-d) tags, not only Amelia’s hardcoded `BIRTHDAY`. Logs tags sent and values Mailchimp returned.
+
+## 1.4.8 — 2026-08-27
+
+### Changed
+
+- If Mailchimp rejects PATCH `subscribed` with a compliance-state / cannot-be-subscribed error (typical for existing transactional or previously unsubscribed contacts), retry once as `pending` so the contact can confirm by email. Birthday is still not written if they remain transactional.
+
+## 1.4.7 — 2026-08-27
+
+### Fixed
+
+- Confirm MailChimp retry uses PATCH `status: subscribed` plus merge fields (including `BIRTHDAY` as `m/d`) instead of Amelia’s PUT, which Mailchimp rejects for existing transactional / Non-subscribed contacts. Empty `BIRTHDAY` is omitted. Failed responses log Mailchimp’s title/detail. Birthday is still not written unless the member becomes `subscribed` or `pending`. Widget Subscribe must be checked.
+
+## 1.4.6 — 2026-08-26
+
+### Fixed
+
+- After native Date of birth is stamped on Confirm, retries Amelia’s MailChimp subscribe PUT (widget Subscribe checked only) with a real `BIRTHDAY` (`m/d`) instead of `''`, which can abort `status: subscribed` for existing Non-subscribed contacts. Empty `BIRTHDAY` is not sent. Birthday is not written if Subscribe was unchecked or the PUT does not leave the member `subscribed`/`pending`. Checkout does not send Amelia birthday.
+
+## 1.4.5 — 2026-08-26
+
+### Fixed
+
+- Native birthday fill-if-empty UPDATE no longer compares the DATE column to `''`, which MySQL strict mode rejects (`Incorrect DATE value: ''`). Empty birthdays are matched as NULL or CAST zero-dates.
+
+## 1.4.4 — 2026-08-26
+
+### Changed
+
+- Confirm birthday stamp always writes `AWCL birthday:` lines to the PHP error log (does not require `WP_DEBUG`) so a failed native Date of birth copy can be traced: ajax hit, `call`, body length, `customer.customFields`, `cf_id`, skip reason, or `stamped`. Registers the Confirm ajax hook at plugin load so it cannot be skipped if Amelia detection is late.
+
+## 1.4.3 — 2026-08-26
+
+### Fixed
+
+- Birthday collection stamps native Amelia `birthday` from the WooCommerce Confirm JSON (`bookings[0].customer.customFields`, fill-if-empty) on `wp_ajax(_nopriv)_wpamelia_api` before Amelia’s handler. No Amelia core patch and no JS intercept. Overlay already sent `Y-m-d`; 1.4.2’s cart filter never saw that original body. WooCommerce checkout does not show a birthday field.
+
+## 1.4.2 — 2026-08-26
+
+### Fixed
+
+- Birthday collection copies the widget date onto native Amelia `birthday` when the appointment is added to the WooCommerce cart (fill-if-empty), using Amelia’s stock `amelia_before_wc_cart_filter`. No Amelia core patch is required. WooCommerce checkout does not show a birthday field. MailChimp’s first PUT on Confirm can still have an empty `BIRTHDAY` merge field (that PUT runs before the cart hook).
+
+## 1.4.1 — 2026-08-26
+
+### Changed
+
+- Birthday collection copies the widget date onto native `birthday` at Amelia Confirm (fill-if-empty) so MailChimp’s WooCommerce-redirect PUT can include month/day. Abandoned checkout can still subscribe; existing empty profiles can persist birthday before Place order. Requires Amelia to run `amelia_before_booking_added_filter` on the WooCommerce payment request and to store `customer.birthday` on the cart payload.
+
 ## 1.4.0 — 2026-08-26
 
 ### Added
