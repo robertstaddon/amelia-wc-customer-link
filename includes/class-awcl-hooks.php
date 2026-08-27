@@ -17,6 +17,7 @@ final class AWCL_Hooks {
 	 * Wire runtime hooks.
 	 */
 	public static function register(): void {
+		add_filter( 'amelia_before_booking_added_filter', array( AWCL_Birthday::class, 'inject_birthday_before_booking' ), 15, 1 );
 		add_filter( 'amelia_before_booking_added_filter', array( __CLASS__, 'inject_external_id_before_booking' ), 20, 1 );
 
 		add_action( 'amelia_after_booking_added', array( __CLASS__, 'on_booking_added' ), 20, 1 );

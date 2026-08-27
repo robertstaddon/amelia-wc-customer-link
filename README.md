@@ -2,7 +2,7 @@
 
 WordPress plugin by [Abundant Designs](https://www.abundantdesigns.com) that complements [Amelia Booking](https://wpamelia.com/) when bookings go through WooCommerce.
 
-Amelia can auto-create WordPress users for **new** Amelia customers. Returning customers, shoppers who already have a WooCommerce `customer` account, and other edge cases often leave Amelia’s `externalId` empty. This plugin heals those links at booking time and provides admin Settings and Tools for runtime create options, optional MailChimp subscribe on customer add, and backlog repair.
+Amelia can auto-create WordPress users for **new** Amelia customers. Returning customers, shoppers who already have a WooCommerce `customer` account, and other edge cases often leave Amelia’s `externalId` empty. This plugin heals those links at booking time and provides admin Settings and Tools for runtime create options, optional MailChimp subscribe on customer add, optional booking-widget birthday collection, and backlog repair.
 
 ## Requirements
 
@@ -10,7 +10,8 @@ Amelia can auto-create WordPress users for **new** Amelia customers. Returning c
 - PHP **7.4+**
 - **Amelia Booking** (required)
 - **WooCommerce** (recommended; used for order user IDs and Tools context)
-- Amelia **MailChimp** integration (optional; only needed for the MailChimp subscribe setting)
+- Amelia **MailChimp** integration (optional; only needed for the MailChimp subscribe setting and for sending collected birthdays to MailChimp)
+- Amelia **Custom Fields** (optional; required for the birthday collection setting)
 
 ## Installation
 
@@ -29,6 +30,7 @@ Without replacing Amelia’s “automatically create Amelia Customer user” beh
 5. Expands Amelia’s WordPress user picker so WooCommerce `customer` users appear for manual linking.
 6. Optionally (Settings), when an Amelia customer is added with no WordPress user selected and no matching WP account exists, creates a WordPress user and links it. A separate setting controls whether to send the WordPress new-account notification email.
 7. Optionally (Settings), when an Amelia customer is added, subscribes them to Amelia’s configured MailChimp list using the same path as a checked frontend Subscribe checkbox. Requires Amelia MailChimp enabled, connected, and a list selected.
+8. Optionally (Settings), adds an optional Date of birth field to step-by-step and catalog booking widgets. The widget shows a native date input (browser year dropdown) instead of Amelia’s month calendar. The value is copied to Amelia’s native birthday before save (without overwriting an existing birthday), so Amelia greetings and MailChimp `BIRTHDAY` (month/day) can use it when the customer opted into the list.
 
 Safety skips:
 
@@ -36,7 +38,7 @@ Safety skips:
 - Users with `administrator`, `wpamelia-manager`, or `wpamelia-provider`
 - WP user IDs already used as another Amelia customer’s `externalId`
 
-Auto-create and MailChimp subscribe on Amelia customer add are **off by default**. Enable them under **Amelia → Customer Link → Settings**. Use Tools to create missing accounts for backlog cleanup (independent of the Settings toggles). Frontend bookings that already opt into MailChimp continue to use Amelia’s native integration.
+Auto-create, MailChimp subscribe on Amelia customer add, and birthday collection are **off by default**. Enable them under **Amelia → Customer Link → Settings**. Use Tools to create missing accounts for backlog cleanup (independent of the Settings toggles). Frontend bookings that already opt into MailChimp continue to use Amelia’s native integration.
 
 ## Admin: Customer Link
 
@@ -47,12 +49,13 @@ Open **Amelia → Customer Link**.
 - **Auto-create WordPress user** — Create a WP user when an Amelia customer is created if one doesn’t already exist and no WordPress user was selected (opt-in; default off).
 - **New-account email** — Send the WordPress new-account notification when that auto-create runs (default on until changed).
 - **MailChimp subscribe** — Subscribe the new Amelia customer to Amelia’s MailChimp list on customer add (opt-in; default off). Independent of WordPress auto-create. When Mailchimp for WooCommerce is also active, AWCL marks the new WP user as subscribed there so MF WC sync does not demote the contact to Non-subscribed.
+- **Birthday collection** — Enable an optional Date of birth field on Amelia step-by-step and catalog booking widgets (opt-in; default off). Creates or reuses a customer Date Picker custom field; the widget uses a native date input so years like 1983 are easy to pick. Copies the value to native birthday before Amelia saves (does not overwrite an existing birthday). MailChimp gets month/day only if the customer opted into Amelia’s list. Requires Amelia Custom Fields. Disabling this setting does not delete the custom field.
 
 Linking to an existing WordPress user by email always runs when safe, regardless of these toggles. If Amelia’s picker already selected or created a WP user, that link is left alone.
 
 ### Status
 
-Shows Amelia/WooCommerce state and counts of unlinked customers that match (or lack) a WP account.
+Shows Amelia/WooCommerce state, counts of unlinked customers that match (or lack) a WP account, and birthday custom field status when that setting is used.
 
 ### Link by email
 
@@ -66,7 +69,7 @@ Dry-run or apply: create WP accounts for Amelia customers with no email match, a
 
 | Hook | Purpose |
 |------|---------|
-| `amelia_before_booking_added_filter` | Inject WC order user as `externalId` before save |
+| `amelia_before_booking_added_filter` | Inject WC order user as `externalId` before save; copy widget birthday onto native `birthday` (when enabled) |
 | `amelia_after_booking_added` | Heal after WC / frontend booking |
 | `amelia_after_appointment_booking_saved` | Heal appointment bookings |
 | `amelia_after_event_booking_saved` | Heal event bookings |
@@ -75,7 +78,7 @@ Dry-run or apply: create WP accounts for Amelia customers with no email match, a
 | `user_register` / `woocommerce_created_customer` | Link when WP account appears later |
 | `amelia_get_wp_users_filter` | Include WooCommerce customers in Amelia’s picker |
 
-Filter: `awcl_menu_capability` (default `amelia_read_settings`) controls Customer Link page access.
+Filter: `awcl_menu_capability` (default `amelia_read_settings`) controls Customer Link page access. Filter: `awcl_birthday_cf_label` overrides the Date of birth custom field label used when creating the field.
 
 ## License
 

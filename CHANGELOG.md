@@ -2,6 +2,24 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.3.2 — 2026-08-26
+
+### Fixed
+
+- Native Date of birth input now overlays Amelia’s calendar on production Vue builds that do not expose `__vueParentComponent` on the field. The value is written into Amelia’s Vuex booking custom field so MailChimp / native birthday copy still works.
+
+## 1.3.1 — 2026-08-26
+
+### Changed
+
+- Birthday collection on step-by-step and catalog booking widgets uses a native date input (browser year dropdown) instead of Amelia’s month calendar. Copy to native `birthday` / MailChimp is unchanged.
+
+## 1.3.0 — 2026-08-26
+
+### Added
+
+- Settings option to collect date of birth on the Amelia booking widget (opt-in; default off). Creates or reuses a customer Date Picker custom field and copies the value to native `birthday` before Amelia saves, so birthday greetings and MailChimp `BIRTHDAY` (month/day) work when the customer opted into Amelia’s list. Turning the setting off does not delete the custom field.
+
 ## 1.2.1 — 2026-08-03
 
 ### Fixed

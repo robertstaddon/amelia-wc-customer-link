@@ -1,6 +1,6 @@
 <?php
 /**
- * Database helpers for Amelia users table.
+ * Database helpers for Amelia users and custom fields tables.
  *
  * @package Amelia_WC_Customer_Link
  */
@@ -16,12 +16,23 @@ final class AWCL_Database {
 	/** @var bool|null Cached table existence for the current request. */
 	private static ?bool $table_exists = null;
 
+	/** @var bool|null Cached custom fields table existence for the current request. */
+	private static ?bool $custom_fields_table_exists = null;
+
 	/**
 	 * Fully qualified Amelia users table name.
 	 */
 	public static function users_table(): string {
 		global $wpdb;
 		return $wpdb->prefix . 'amelia_users';
+	}
+
+	/**
+	 * Fully qualified Amelia custom fields table name.
+	 */
+	public static function custom_fields_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'amelia_custom_fields';
 	}
 
 	/**
@@ -32,16 +43,26 @@ final class AWCL_Database {
 			return self::$table_exists;
 		}
 
-		global $wpdb;
-		$table = self::users_table();
-		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
-		self::$table_exists = is_string( $found ) && $found === $table;
+		self::$table_exists = self::table_name_exists( self::users_table() );
 
 		return self::$table_exists;
 	}
 
 	/**
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int}|null
+	 * Whether the Amelia custom fields table exists.
+	 */
+	public static function custom_fields_table_exists(): bool {
+		if ( null !== self::$custom_fields_table_exists ) {
+			return self::$custom_fields_table_exists;
+		}
+
+		self::$custom_fields_table_exists = self::table_name_exists( self::custom_fields_table() );
+
+		return self::$custom_fields_table_exists;
+	}
+
+	/**
+	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
 	 */
 	public static function get_customer_by_id( int $id ) {
 		global $wpdb;
@@ -51,7 +72,7 @@ final class AWCL_Database {
 
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT id, email, firstName, lastName, externalId
+				'SELECT id, email, firstName, lastName, externalId, birthday
 				FROM ' . self::users_table() . '
 				WHERE id = %d AND type = %s
 				LIMIT 1',
@@ -64,7 +85,7 @@ final class AWCL_Database {
 	}
 
 	/**
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
 	 */
 	public static function get_customer_by_email( string $email ) {
 		global $wpdb;
@@ -75,7 +96,7 @@ final class AWCL_Database {
 
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				'SELECT id, email, firstName, lastName, externalId
+				'SELECT id, email, firstName, lastName, externalId, birthday
 				FROM ' . self::users_table() . '
 				WHERE LOWER(TRIM(email)) = %s AND type = %s
 				LIMIT 1',
@@ -85,6 +106,173 @@ final class AWCL_Database {
 		);
 
 		return self::normalize_customer_row( $row );
+	}
+
+	/**
+	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
+	 */
+	public static function get_customer_by_phone( string $phone ) {
+		global $wpdb;
+		$phone = trim( $phone );
+		if ( '' === $phone || ! self::table_exists() ) {
+			return null;
+		}
+
+		$row = $wpdb->get_row(
+			$wpdb->prepare(
+				'SELECT id, email, firstName, lastName, externalId, birthday
+				FROM ' . self::users_table() . '
+				WHERE phone = %s AND type = %s
+				LIMIT 1',
+				$phone,
+				'customer'
+			)
+		);
+
+		return self::normalize_customer_row( $row );
+	}
+
+	/**
+	 * Set native birthday only when the customer currently has none.
+	 */
+	public static function set_birthday_if_empty( int $amelia_id, string $ymd ): bool {
+		global $wpdb;
+		$ymd = self::normalize_ymd( $ymd );
+		if ( $amelia_id <= 0 || '' === $ymd || ! self::table_exists() ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
+		$sql = $wpdb->prepare(
+			'UPDATE ' . self::users_table() . '
+			SET birthday = STR_TO_DATE(%s, \'%%Y-%%m-%%d\')
+			WHERE id = %d
+				AND type = %s
+				AND (birthday IS NULL OR birthday = %s OR birthday = %s)',
+			$ymd,
+			$amelia_id,
+			'customer',
+			'0000-00-00',
+			''
+		);
+
+		$result = $wpdb->query( $sql );
+
+		return is_int( $result ) && $result > 0;
+	}
+
+	/**
+	 * Whether a custom field is a customer-saved datepicker.
+	 */
+	public static function custom_field_is_customer_datepicker( int $id ): bool {
+		global $wpdb;
+		if ( $id <= 0 || ! self::custom_fields_table_exists() ) {
+			return false;
+		}
+
+		$found = $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT id FROM ' . self::custom_fields_table() . '
+				WHERE id = %d AND type = %s AND saveType = %s
+				LIMIT 1',
+				$id,
+				'datepicker',
+				'customer'
+			)
+		);
+
+		return (int) $found === $id;
+	}
+
+	/**
+	 * Find an existing customer datepicker, preferring an exact label match.
+	 *
+	 * @param list<string> $preferred_labels Labels to prefer when several fields exist.
+	 */
+	public static function find_customer_datepicker_id( array $preferred_labels = array() ): int {
+		global $wpdb;
+		if ( ! self::custom_fields_table_exists() ) {
+			return 0;
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT id, label FROM ' . self::custom_fields_table() . '
+				WHERE type = %s AND saveType = %s
+				ORDER BY position ASC, id ASC',
+				'datepicker',
+				'customer'
+			)
+		);
+
+		if ( ! is_array( $rows ) || array() === $rows ) {
+			return 0;
+		}
+
+		$normalized_labels = array();
+		foreach ( $preferred_labels as $label ) {
+			$label = strtolower( trim( (string) $label ) );
+			if ( '' !== $label ) {
+				$normalized_labels[ $label ] = true;
+			}
+		}
+
+		if ( array() !== $normalized_labels ) {
+			foreach ( $rows as $row ) {
+				$key = strtolower( trim( (string) ( $row->label ?? '' ) ) );
+				if ( isset( $normalized_labels[ $key ] ) ) {
+					return (int) $row->id;
+				}
+			}
+		}
+
+		if ( 1 === count( $rows ) ) {
+			return (int) $rows[0]->id;
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Insert a customer datepicker custom field. Returns the new ID or 0.
+	 */
+	public static function insert_customer_datepicker( string $label ): int {
+		global $wpdb;
+		$label = trim( $label );
+		if ( '' === $label || ! self::custom_fields_table_exists() ) {
+			return 0;
+		}
+
+		$table = self::custom_fields_table();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
+		$max_position = $wpdb->get_var( 'SELECT MAX(position) FROM ' . $table );
+		$position     = (int) $max_position + 1;
+
+		$inserted = $wpdb->insert(
+			$table,
+			array(
+				'label'            => $label,
+				'type'             => 'datepicker',
+				'saveType'         => 'customer',
+				'required'         => 0,
+				'position'         => $position,
+				'translations'     => null,
+				'width'            => 50,
+				'saveFirstChoice'  => 0,
+				'includeInInvoice' => 0,
+				'allServices'      => 0,
+				'allEvents'        => 0,
+				'useAsLocation'    => 0,
+			),
+			array( '%s', '%s', '%s', '%d', '%d', '%s', '%d', '%d', '%d', '%d', '%d', '%d' )
+		);
+
+		if ( false === $inserted ) {
+			return 0;
+		}
+
+		return (int) $wpdb->insert_id;
 	}
 
 	/**
@@ -252,12 +440,14 @@ final class AWCL_Database {
 
 	/**
 	 * @param mixed $row
-	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int}|null
+	 * @return object{id:int,email:string,firstName:string,lastName:string,externalId:?int,birthday:?string}|null
 	 */
 	private static function normalize_customer_row( $row ) {
 		if ( ! is_object( $row ) || empty( $row->id ) ) {
 			return null;
 		}
+
+		$birthday = self::normalize_ymd( (string) ( $row->birthday ?? '' ) );
 
 		return (object) array(
 			'id'         => (int) $row->id,
@@ -267,6 +457,39 @@ final class AWCL_Database {
 			'externalId' => null !== $row->externalId && '' !== $row->externalId
 				? (int) $row->externalId
 				: null,
+			'birthday'   => '' !== $birthday ? $birthday : null,
 		);
+	}
+
+	/**
+	 * @param string $table Fully qualified table name.
+	 */
+	private static function table_name_exists( string $table ): bool {
+		global $wpdb;
+		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+
+		return is_string( $found ) && $found === $table;
+	}
+
+	/**
+	 * Extract a valid Y-m-d date from a stored or submitted value.
+	 */
+	public static function normalize_ymd( string $value ): string {
+		$value = trim( $value );
+		if ( '' === $value || '0000-00-00' === $value ) {
+			return '';
+		}
+
+		if ( ! preg_match( '/(\d{4}-\d{2}-\d{2})/', $value, $matches ) ) {
+			return '';
+		}
+
+		$ymd = $matches[1];
+		$dt  = DateTime::createFromFormat( '!Y-m-d', $ymd, new DateTimeZone( 'UTC' ) );
+		if ( ! $dt instanceof DateTime || $dt->format( 'Y-m-d' ) !== $ymd ) {
+			return '';
+		}
+
+		return $ymd;
 	}
 }

@@ -50,6 +50,7 @@ final class AWCL_Plugin {
 		}
 
 		AWCL_Hooks::register();
+		AWCL_Birthday::register_assets();
 
 		if ( is_admin() ) {
 			AWCL_Admin::register();

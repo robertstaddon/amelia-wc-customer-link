@@ -25,6 +25,10 @@ final class AWCL_Admin {
 
 	public const OPTION_MAILCHIMP_SUBSCRIBE = 'awcl_subscribe_mailchimp_on_customer_add';
 
+	public const OPTION_COLLECT_BIRTHDAY = 'awcl_collect_birthday_on_booking';
+
+	public const OPTION_BIRTHDAY_CF_ID = 'awcl_birthday_cf_id';
+
 	/**
 	 * Register admin hooks.
 	 */
@@ -66,6 +70,13 @@ final class AWCL_Admin {
 	 */
 	public static function is_mailchimp_subscribe_on_customer_add_enabled(): bool {
 		return 1 === (int) get_option( self::OPTION_MAILCHIMP_SUBSCRIBE, 0 );
+	}
+
+	/**
+	 * Whether to collect date of birth on the booking widget and copy it to native birthday.
+	 */
+	public static function is_birthday_collection_enabled(): bool {
+		return 1 === (int) get_option( self::OPTION_COLLECT_BIRTHDAY, 0 );
 	}
 
 	/**
@@ -111,6 +122,11 @@ final class AWCL_Admin {
 		update_option( self::OPTION_AUTO_CREATE, ! empty( $_POST['awcl_auto_create_wp_on_customer_add'] ) ? 1 : 0 );
 		update_option( self::OPTION_SEND_EMAIL, ! empty( $_POST['awcl_send_new_user_email_on_auto_create'] ) ? 1 : 0 );
 		update_option( self::OPTION_MAILCHIMP_SUBSCRIBE, ! empty( $_POST['awcl_subscribe_mailchimp_on_customer_add'] ) ? 1 : 0 );
+		update_option( self::OPTION_COLLECT_BIRTHDAY, ! empty( $_POST['awcl_collect_birthday_on_booking'] ) ? 1 : 0 );
+
+		if ( self::is_birthday_collection_enabled() ) {
+			AWCL_Birthday::ensure_field();
+		}
 
 		wp_safe_redirect(
 			add_query_arg(
@@ -235,6 +251,7 @@ final class AWCL_Admin {
 		$auto_create         = self::is_auto_create_enabled();
 		$send_email          = self::should_send_new_user_email();
 		$mailchimp_subscribe = self::is_mailchimp_subscribe_on_customer_add_enabled();
+		$collect_birthday    = self::is_birthday_collection_enabled();
 
 		?>
 		<div class="wrap">
@@ -261,7 +278,7 @@ final class AWCL_Admin {
 			<p class="description">
 				<?php
 				esc_html_e(
-					'Controls what happens when a new Amelia customer is added from the Amelia backend. Linking to an existing WordPress user by email always runs when safe.',
+					'Optional behavior when Amelia customers are created or book. Linking to an existing WordPress user by email always runs when safe.',
 					'amelia-wc-customer-link'
 				);
 				?>
@@ -336,6 +353,33 @@ final class AWCL_Admin {
 								</p>
 							</td>
 						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Birthday collection', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_collect_birthday_on_booking"
+										value="1"
+										<?php checked( $collect_birthday ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Enable birthday collection on booking widget',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+								<p class="description">
+									<?php
+									esc_html_e(
+										'Adds an optional Date of birth field to Amelia step-by-step and catalog booking widgets (customer custom field). The widget uses a native date input (browser year dropdown). The value is copied to Amelia’s native birthday so greetings work, and MailChimp receives month/day if the customer opted into Amelia’s list. Requires Amelia Custom Fields. Turning this off does not delete the custom field.',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</p>
+							</td>
+						</tr>
 					</tbody>
 				</table>
 				<?php submit_button( __( 'Save settings', 'amelia-wc-customer-link' ) ); ?>
@@ -365,6 +409,10 @@ final class AWCL_Admin {
 					<tr>
 						<td><?php esc_html_e( 'Unlinked customers with no WP account', 'amelia-wc-customer-link' ); ?></td>
 						<td><?php echo esc_html( (string) $missing_count ); ?></td>
+					</tr>
+					<tr>
+						<td><?php esc_html_e( 'Birthday custom field', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo esc_html( AWCL_Birthday::admin_status_text() ); ?></td>
 					</tr>
 				</tbody>
 			</table>
