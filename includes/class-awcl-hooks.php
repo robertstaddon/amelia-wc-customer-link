@@ -36,7 +36,7 @@ final class AWCL_Hooks {
 	/**
 	 * Log unexpected failures without breaking checkout / booking.
 	 */
-	private static function log_throwable( Throwable $e, string $context ): void {
+	public static function log_throwable( Throwable $e, string $context ): void {
 		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			error_log( sprintf( 'AWCL %s: %s in %s:%d', $context, $e->getMessage(), $e->getFile(), $e->getLine() ) );
@@ -86,9 +86,9 @@ final class AWCL_Hooks {
 	}
 
 	/**
-	 * Amelia `call` query (e.g. /payment/wc).
+	 * Amelia `call` query (e.g. /payment/wc, /calendar/events).
 	 */
-	private static function amelia_call_param(): string {
+	public static function amelia_call_param(): string {
 		$call = '';
 		if ( isset( $_GET['call'] ) && is_string( $_GET['call'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Amelia query flag, not a form we own.
 			$call = wp_unslash( $_GET['call'] );

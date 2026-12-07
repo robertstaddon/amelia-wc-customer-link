@@ -39,7 +39,7 @@ Safety skips:
 - Users with `administrator`, `wpamelia-manager`, or `wpamelia-provider`
 - WP user IDs already used as another Amelia customer’s `externalId`
 
-Auto-create, MailChimp subscribe on Amelia customer add, and birthday collection are **off by default**. Enable them under **Amelia → Customer Link → Settings**. Use Tools to create missing accounts for backlog cleanup (independent of the Settings toggles). Frontend bookings that already opt into MailChimp continue to use Amelia’s native integration.
+Auto-create, MailChimp subscribe on Amelia customer add, birthday collection, and first-visit markers are **off by default**. Enable them under **Amelia → Customer Link → Settings**. Use Tools to create missing accounts for backlog cleanup (independent of the Settings toggles). Frontend bookings that already opt into MailChimp continue to use Amelia’s native integration.
 
 ## Admin: Customer Link
 
@@ -51,6 +51,7 @@ Open **Amelia → Customer Link**.
 - **New-account email** — Send the WordPress new-account notification when that auto-create runs (default on until changed).
 - **MailChimp subscribe** — Subscribe the new Amelia customer to Amelia’s MailChimp list on customer add (opt-in; default off). Independent of WordPress auto-create. When Mailchimp for WooCommerce is also active, AWCL marks the new WP user as subscribed there so MF WC sync does not demote the contact to Non-subscribed.
 - **Birthday collection** — Enable an optional Date of birth field on Amelia step-by-step and catalog booking widgets (opt-in; default off). Creates or reuses a customer Date Picker custom field; the widget uses a native date input so years like 1983 are easy to pick. For existing Amelia customers, copies the Confirm custom-field date onto native birthday (does not overwrite an existing birthday). WooCommerce checkout does not show a birthday field. MailChimp Birthday is sent only when the widget Subscribe box is checked (PATCH `subscribed`, then PATCH the audience birthday merge fields). Requires Amelia Custom Fields. Disabling this setting does not delete the custom field.
+- **First-visit markers** — Highlight each customer’s first Amelia appointment on **Amelia → Calendar** and **Amelia → Bookings** (opt-in; default off). Marks the earliest approved or pending appointment for that customer (any service) with an orange color and a configurable label prefix (default `First-Time! · `). Group appointments are not marked. Visit history starts when Amelia was adopted (clients who visited before Amelia show as first-time on their first Amelia booking).
 
 Linking to an existing WordPress user by email always runs when safe, regardless of these toggles. If Amelia’s picker already selected or created a WP user, that link is left alone.
 
@@ -71,7 +72,8 @@ Dry-run or apply: create WP accounts for Amelia customers with no email match, a
 | Hook | Purpose |
 |------|---------|
 | `woocommerce_cart_loaded_from_session` / `woocommerce_add_to_cart` | Copy Amelia cart customer onto empty WC billing fields so Checkout Blocks / Store API prefill like classic checkout |
-| `wp_ajax_wpamelia_api` / `wp_ajax_nopriv_wpamelia_api` (priority 1) | On Amelia Confirm (`call=/payment/wc`), copy widget datepicker from `customer.customFields` onto native `birthday` (fill-if-empty) before Amelia’s handler; cache widget Subscribe for MailChimp |
+| `wp_ajax_wpamelia_api` / `wp_ajax_nopriv_wpamelia_api` (priority 1) | On Amelia Confirm (`call=/payment/wc`), copy widget datepicker from `customer.customFields` onto native `birthday` (fill-if-empty) before Amelia’s handler; cache widget Subscribe for MailChimp. When first-visit markers are enabled, also buffer `/calendar/events` responses to mark first visits |
+| `amelia_get_appointments_filter` | When first-visit markers are enabled and the call is `/bookings/appointments`, mark first-visit rows (orange + configured label prefix on the service name) for WP admin |
 | `amelia_before_booking_added_filter` | Inject WC order user as `externalId` before save; copy widget birthday onto native `birthday` on Place order (fill-if-empty) |
 | `amelia_add_booking_to_wc_cart` | If Subscribe was checked on Confirm, PATCH MailChimp `subscribed` then the audience birthday merge fields |
 | `amelia_after_booking_added` | Heal after WC / frontend booking |

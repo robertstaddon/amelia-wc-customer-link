@@ -36,6 +36,108 @@ final class AWCL_Database {
 	}
 
 	/**
+	 * Fully qualified Amelia customer bookings table name.
+	 */
+	public static function customer_bookings_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'amelia_customer_bookings';
+	}
+
+	/**
+	 * Fully qualified Amelia appointments table name.
+	 */
+	public static function appointments_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'amelia_appointments';
+	}
+
+	/**
+	 * Whether Amelia booking tables needed for first-visit detection exist.
+	 */
+	public static function booking_tables_exist(): bool {
+		return self::table_name_exists( self::customer_bookings_table() )
+			&& self::table_name_exists( self::appointments_table() );
+	}
+
+	/**
+	 * Map of Amelia customer ID => earliest qualifying appointment ID (first visit).
+	 *
+	 * Qualifying = customer booking status approved or pending. Ties on bookingStart
+	 * break toward the lower appointment ID.
+	 *
+	 * @param int[] $customer_ids Amelia customer IDs.
+	 * @return array<int,int>
+	 */
+	public static function first_visit_appointment_ids( array $customer_ids ): array {
+		global $wpdb;
+
+		$ids = array();
+		foreach ( $customer_ids as $id ) {
+			$id = (int) $id;
+			if ( $id > 0 ) {
+				$ids[ $id ] = $id;
+			}
+		}
+		$ids = array_values( $ids );
+
+		if ( array() === $ids || ! self::booking_tables_exist() ) {
+			return array();
+		}
+
+		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$bookings     = self::customer_bookings_table();
+		$appointments = self::appointments_table();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table names and IN() placeholders are built safely.
+		$sql = $wpdb->prepare(
+			"SELECT cb.customerId AS customerId, a.id AS appointmentId
+			FROM {$bookings} cb
+			INNER JOIN {$appointments} a ON a.id = cb.appointmentId
+			WHERE cb.customerId IN ({$placeholders})
+				AND cb.appointmentId IS NOT NULL
+				AND cb.status IN ('approved', 'pending')
+				AND NOT EXISTS (
+					SELECT 1
+					FROM {$bookings} cb2
+					INNER JOIN {$appointments} a2 ON a2.id = cb2.appointmentId
+					WHERE cb2.customerId = cb.customerId
+						AND cb2.appointmentId IS NOT NULL
+						AND cb2.status IN ('approved', 'pending')
+						AND (
+							a2.bookingStart < a.bookingStart
+							OR ( a2.bookingStart = a.bookingStart AND a2.id < a.id )
+						)
+				)",
+			...$ids
+		);
+
+		if ( ! is_string( $sql ) || '' === $sql ) {
+			return array();
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above.
+		$rows = $wpdb->get_results( $sql );
+
+		$map = array();
+		if ( ! is_array( $rows ) ) {
+			return $map;
+		}
+
+		foreach ( $rows as $row ) {
+			if ( ! is_object( $row ) ) {
+				continue;
+			}
+			$customer_id    = isset( $row->customerId ) ? (int) $row->customerId : 0;
+			$appointment_id = isset( $row->appointmentId ) ? (int) $row->appointmentId : 0;
+			if ( $customer_id > 0 && $appointment_id > 0 ) {
+				$map[ $customer_id ] = $appointment_id;
+			}
+		}
+
+		return $map;
+	}
+
+	/**
 	 * Whether the Amelia users table exists.
 	 */
 	public static function table_exists(): bool {

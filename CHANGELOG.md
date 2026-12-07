@@ -2,6 +2,18 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.6.1 — 2026-12-05
+
+### Changed
+
+- First-visit label default is now `First-Time!` (shown as `First-Time! · ` before the service name). Added a **First-visit label** settings field under Amelia → Customer Link → Settings.
+
+## 1.6.0 — 2026-12-05
+
+### Added
+
+- Optional **First-visit markers** setting (Amelia → Customer Link → Settings, default off). When enabled, each customer’s first Amelia appointment (earliest approved/pending booking, any service) is highlighted on the WP admin Calendar and Bookings list with orange color and a configurable service-name prefix (default `First-Time! · `). Group appointments are not marked. Uses `amelia_get_appointments_filter` for `/bookings/appointments` and an output buffer on `wp_ajax_wpamelia_api` for `/calendar/events`.
+
 ## 1.5.2 — 2026-08-27
 
 ### Changed

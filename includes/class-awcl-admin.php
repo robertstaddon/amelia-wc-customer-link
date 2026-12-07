@@ -29,6 +29,10 @@ final class AWCL_Admin {
 
 	public const OPTION_BIRTHDAY_CF_ID = 'awcl_birthday_cf_id';
 
+	public const OPTION_MARK_FIRST_VISIT = 'awcl_mark_first_visit_appointments';
+
+	public const OPTION_FIRST_VISIT_LABEL = 'awcl_first_visit_label';
+
 	/**
 	 * Register admin hooks.
 	 */
@@ -80,6 +84,31 @@ final class AWCL_Admin {
 	}
 
 	/**
+	 * Whether to highlight each customer's first Amelia appointment on Calendar and Bookings.
+	 */
+	public static function is_first_visit_marking_enabled(): bool {
+		return 1 === (int) get_option( self::OPTION_MARK_FIRST_VISIT, 0 );
+	}
+
+	/**
+	 * Label shown before the service name on first-visit appointments.
+	 */
+	public static function get_first_visit_label(): string {
+		$raw = get_option( self::OPTION_FIRST_VISIT_LABEL, AWCL_First_Visit::DEFAULT_LABEL );
+		$label = is_string( $raw ) ? trim( wp_strip_all_tags( $raw ) ) : '';
+		if ( '' === $label ) {
+			return AWCL_First_Visit::DEFAULT_LABEL;
+		}
+		// Keep labels short so calendar cards stay readable.
+		if ( function_exists( 'mb_substr' ) ) {
+			$label = mb_substr( $label, 0, 40 );
+		} else {
+			$label = substr( $label, 0, 40 );
+		}
+		return $label;
+	}
+
+	/**
 	 * Add a page under the Amelia top-level menu.
 	 */
 	public static function add_submenu(): void {
@@ -123,6 +152,15 @@ final class AWCL_Admin {
 		update_option( self::OPTION_SEND_EMAIL, ! empty( $_POST['awcl_send_new_user_email_on_auto_create'] ) ? 1 : 0 );
 		update_option( self::OPTION_MAILCHIMP_SUBSCRIBE, ! empty( $_POST['awcl_subscribe_mailchimp_on_customer_add'] ) ? 1 : 0 );
 		update_option( self::OPTION_COLLECT_BIRTHDAY, ! empty( $_POST['awcl_collect_birthday_on_booking'] ) ? 1 : 0 );
+		update_option( self::OPTION_MARK_FIRST_VISIT, ! empty( $_POST['awcl_mark_first_visit_appointments'] ) ? 1 : 0 );
+
+		$label_raw = isset( $_POST['awcl_first_visit_label'] ) ? wp_unslash( (string) $_POST['awcl_first_visit_label'] ) : '';
+		$label     = sanitize_text_field( $label_raw );
+		$label     = trim( $label );
+		update_option(
+			self::OPTION_FIRST_VISIT_LABEL,
+			'' !== $label ? $label : AWCL_First_Visit::DEFAULT_LABEL
+		);
 
 		if ( self::is_birthday_collection_enabled() ) {
 			AWCL_Birthday::ensure_field();
@@ -252,6 +290,8 @@ final class AWCL_Admin {
 		$send_email          = self::should_send_new_user_email();
 		$mailchimp_subscribe = self::is_mailchimp_subscribe_on_customer_add_enabled();
 		$collect_birthday    = self::is_birthday_collection_enabled();
+		$mark_first_visit    = self::is_first_visit_marking_enabled();
+		$first_visit_label   = self::get_first_visit_label();
 
 		?>
 		<div class="wrap">
@@ -375,6 +415,56 @@ final class AWCL_Admin {
 									esc_html_e(
 										'Adds an optional Date of birth field to Amelia step-by-step and catalog booking widgets (customer custom field). The widget uses a native date input (browser year dropdown). For existing Amelia customers, Confirm copies the date onto native Date of birth (fill-if-empty; does not overwrite). WooCommerce checkout does not show a birthday field. Requires Amelia Custom Fields. Turning this off does not delete the custom field.',
 										'amelia-wc-customer-link'
+									);
+									?>
+								</p>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'First-visit markers', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_mark_first_visit_appointments"
+										value="1"
+										<?php checked( $mark_first_visit ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Highlight first-time appointments on Calendar and Bookings',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+								<p class="description">
+									<?php
+									esc_html_e(
+										'Highlights each customer’s first Amelia appointment in orange with the label below on the Calendar and Bookings list. First visit means the earliest approved or pending appointment for that customer (any service). Group appointments are not marked. History starts when Amelia was adopted.',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</p>
+								<p style="margin-top:0.75em;">
+									<label for="awcl_first_visit_label">
+										<?php esc_html_e( 'First-visit label', 'amelia-wc-customer-link' ); ?>
+									</label><br />
+									<input
+										type="text"
+										class="regular-text"
+										id="awcl_first_visit_label"
+										name="awcl_first_visit_label"
+										value="<?php echo esc_attr( $first_visit_label ); ?>"
+										maxlength="40"
+										placeholder="<?php echo esc_attr( AWCL_First_Visit::DEFAULT_LABEL ); ?>"
+									/>
+								</p>
+								<p class="description">
+									<?php
+									printf(
+										/* translators: %s: example prefixed service name */
+										esc_html__( 'Shown before the service name, e.g. “%s”.', 'amelia-wc-customer-link' ),
+										esc_html( $first_visit_label . ' · Hyperbaric Chamber 1 hr.' )
 									);
 									?>
 								</p>

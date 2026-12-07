@@ -55,6 +55,7 @@ final class AWCL_Plugin {
 
 		AWCL_Hooks::register();
 		AWCL_Birthday::register_assets();
+		AWCL_First_Visit::register();
 
 		if ( self::woocommerce_active() ) {
 			AWCL_Checkout_Prefill::register();
