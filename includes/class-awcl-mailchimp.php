@@ -373,13 +373,17 @@ final class AWCL_Mailchimp {
 			return;
 		}
 
-		$targets = self::list_birthday_merge_targets();
-		$merge   = array();
-		$sent    = array();
+		$is_sentinel = 0 === strpos( $ymd, '1904-' );
+		$targets     = self::list_birthday_merge_targets();
+		$merge       = array();
+		$sent        = array();
 		foreach ( $targets as $target ) {
-			$tag   = $target['tag'];
-			$type  = $target['type'];
-			$value = ( 'date' === $type ) ? $ymd : $md;
+			$tag  = $target['tag'];
+			$type = $target['type'];
+			if ( 'date' === $type && $is_sentinel ) {
+				continue;
+			}
+			$value         = ( 'date' === $type ) ? $ymd : $md;
 			$merge[ $tag ] = $value;
 			$sent[]        = $tag . ':' . $type . '=' . $value;
 		}
@@ -438,6 +442,119 @@ final class AWCL_Mailchimp {
 		}
 
 		AWCL_Birthday::debug_log( 'mailchimp_birthday_returned ' . $email . ' ' . implode( ',', $returned ) );
+	}
+
+	/**
+	 * Build birthday merge-field key/value map for the audience (e.g. MMERGE10 => 05/14).
+	 *
+	 * Skips `date`-type fields when only Month+Day or a 1904 sentinel year is available.
+	 *
+	 * @param string      $md       Month/Day formatted as MM/DD.
+	 * @param string|null $full_ymd Optional real YYYY-MM-DD birthday.
+	 * @return array<string,string>
+	 */
+	public static function build_birthday_merge_fields( string $md, ?string $full_ymd = null ): array {
+		if ( ! preg_match( '/^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])$/', $md ) ) {
+			return array();
+		}
+
+		$real_ymd = '';
+		if ( is_string( $full_ymd ) && '' !== $full_ymd ) {
+			$normalized = AWCL_Database::normalize_ymd( $full_ymd );
+			if ( '' !== $normalized && 0 !== strpos( $normalized, '1904-' ) ) {
+				$real_ymd = $normalized;
+			}
+		}
+
+		$targets = self::list_birthday_merge_targets();
+		$merge   = array();
+		foreach ( $targets as $target ) {
+			$tag  = $target['tag'];
+			$type = $target['type'];
+			if ( 'birthday' === $type ) {
+				$merge[ $tag ] = $md;
+			} elseif ( 'date' === $type && '' !== $real_ymd ) {
+				$merge[ $tag ] = $real_ymd;
+			}
+		}
+
+		return $merge;
+	}
+
+	/**
+	 * Sync a Month + Day (MM/DD) checkout birthday to Mailchimp for subscribed/pending contacts.
+	 *
+	 * Never upgrades a non-subscribed / transactional contact to subscribed.
+	 * Returns true if synced or not needed (e.g. no credentials), false if member is not yet subscribed.
+	 */
+	public static function sync_checkout_birthday_md( string $email, string $md ): bool {
+		$email = strtolower( trim( $email ) );
+		if ( '' === $email || ! is_email( $email ) ) {
+			return true;
+		}
+
+		$merge = self::build_birthday_merge_fields( $md );
+		if ( array() === $merge ) {
+			return true;
+		}
+
+		// Path 1: Amelia's direct Mailchimp OAuth credentials (supports separate PATCH without status).
+		if ( null !== self::mailchimp_api_creds() ) {
+			$member = self::mailchimp_member_request( 'GET', $email );
+			if ( ! $member['ok'] || ! in_array( $member['status'], array( 'subscribed', 'pending' ), true ) ) {
+				AWCL_Birthday::debug_log( 'checkout_mc skip status=' . $member['status'] . ' ' . $email );
+				return false;
+			}
+
+			$res = self::mailchimp_member_request(
+				'PATCH',
+				$email,
+				array(
+					'merge_fields' => $merge,
+				)
+			);
+			if ( ! $res['ok'] ) {
+				AWCL_Birthday::fail_log(
+					'checkout_mc_patch_failed ' . $email
+					. ' http=' . (string) $res['code']
+					. ' body=' . $res['snippet']
+				);
+				return false;
+			}
+
+			AWCL_Birthday::debug_log( 'checkout_mc_patch_ok ' . $email . ' tags=' . implode( ',', array_keys( $merge ) ) );
+			return true;
+		}
+
+		// Path 2: Fallback via Mailchimp for WooCommerce API if Amelia's Mailchimp isn't connected.
+		if (
+			function_exists( 'mailchimp_is_configured' ) && mailchimp_is_configured()
+			&& function_exists( 'mailchimp_get_api' ) && function_exists( 'mailchimp_get_list_id' )
+		) {
+			try {
+				$api     = mailchimp_get_api();
+				$list_id = mailchimp_get_list_id();
+				if ( ! $api || ! $list_id ) {
+					return true;
+				}
+
+				$status = function_exists( 'mailchimp_get_subscriber_status' ) ? mailchimp_get_subscriber_status( $email ) : '';
+				if ( is_array( $status ) && isset( $status['value'] ) ) {
+					$status = $status['value'];
+				}
+				if ( ! in_array( $status, array( 'subscribed', 'pending' ), true ) ) {
+					return false;
+				}
+
+				$api->update( $list_id, $email, (string) $status, $merge, null, null );
+				return true;
+			} catch ( Throwable $e ) {
+				AWCL_Birthday::fail_log( 'checkout_mc_wc_failed ' . $email . ' ' . $e->getMessage() );
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**

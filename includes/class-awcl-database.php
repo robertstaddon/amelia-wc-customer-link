@@ -235,28 +235,69 @@ final class AWCL_Database {
 	}
 
 	/**
-	 * Set native birthday only when the customer currently has none.
+	 * @return object{id:int,email:string,firstName:string,lastName:string,phone:string,externalId:?int,birthday:?string}|null
 	 */
-	public static function set_birthday_if_empty( int $amelia_id, string $ymd ): bool {
+	public static function get_customer_by_external_id( int $wp_user_id ) {
+		global $wpdb;
+		if ( $wp_user_id <= 0 || ! self::table_exists() ) {
+			return null;
+		}
+
+		$row = $wpdb->get_row(
+			$wpdb->prepare(
+				'SELECT id, email, firstName, lastName, phone, externalId, birthday
+				FROM ' . self::users_table() . '
+				WHERE externalId = %d AND type = %s
+				LIMIT 1',
+				$wp_user_id,
+				'customer'
+			)
+		);
+
+		return self::normalize_customer_row( $row );
+	}
+
+	/**
+	 * Set native birthday only when the customer currently has none
+	 * (or optionally upgrade a 1904 sentinel-year date to a real year).
+	 */
+	public static function set_birthday_if_empty( int $amelia_id, string $ymd, bool $allow_upgrade_sentinel = false ): bool {
 		global $wpdb;
 		$ymd = self::normalize_ymd( $ymd );
 		if ( $amelia_id <= 0 || '' === $ymd || ! self::table_exists() ) {
 			return false;
 		}
 
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
-		$sql = $wpdb->prepare(
-			'UPDATE ' . self::users_table() . '
-			SET birthday = %s
-			WHERE id = %d
-				AND type = %s
-				AND (birthday IS NULL OR CAST(birthday AS CHAR) IN (%s, %s))',
-			$ymd,
-			$amelia_id,
-			'customer',
-			'0000-00-00',
-			'0000-00-00 00:00:00'
-		);
+		if ( $allow_upgrade_sentinel && 0 !== strpos( $ymd, '1904-' ) ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
+			$sql = $wpdb->prepare(
+				'UPDATE ' . self::users_table() . '
+				SET birthday = %s
+				WHERE id = %d
+					AND type = %s
+					AND (birthday IS NULL OR CAST(birthday AS CHAR) IN (%s, %s) OR CAST(birthday AS CHAR) LIKE %s)',
+				$ymd,
+				$amelia_id,
+				'customer',
+				'0000-00-00',
+				'0000-00-00 00:00:00',
+				'1904-%'
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is internal.
+			$sql = $wpdb->prepare(
+				'UPDATE ' . self::users_table() . '
+				SET birthday = %s
+				WHERE id = %d
+					AND type = %s
+					AND (birthday IS NULL OR CAST(birthday AS CHAR) IN (%s, %s))',
+				$ymd,
+				$amelia_id,
+				'customer',
+				'0000-00-00',
+				'0000-00-00 00:00:00'
+			);
+		}
 
 		$result = $wpdb->query( $sql );
 

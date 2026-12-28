@@ -2,6 +2,15 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.7.0 — 2026-12-28
+
+### Added
+
+- Optional **WooCommerce Block Checkout birthday collection (Month + Day, no year)** under Amelia → Customer Link → Settings → Birthday collection, alongside the existing Amelia booking widget Date of birth option.
+  - Registers native `awcl/birthday-month` and `awcl/birthday-day` Additional Checkout Fields on WooCommerce Block Checkout with customizable promo text and an option to hide the fields when a logged-in customer already has a birthday saved in WordPress or Amelia.
+  - Stores `MM/DD` in WooCommerce order meta and WordPress user meta (`_awcl_birthday_md`), writes sentinel leap year `1904-MM-DD` to Amelia’s native `birthday` column when empty (and allows later full-DOB widget submissions to upgrade `1904-*` to a real year).
+  - Syncs `MM/DD` dynamically to Mailchimp’s audience `birthday`-type merge field(s) (e.g. `MMERGE10`) for subscribed/pending contacts without sending `1904` to `date`-type merge fields, including a `mailchimp_sync_user_mergetags` filter and delayed retry for first-time checkout newsletter opt-ins.
+
 ## 1.6.2 — 2026-12-28
 
 ### Added

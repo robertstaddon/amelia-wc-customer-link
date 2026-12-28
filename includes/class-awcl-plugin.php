@@ -60,6 +60,7 @@ final class AWCL_Plugin {
 
 		if ( self::woocommerce_active() ) {
 			AWCL_Checkout_Prefill::register();
+			AWCL_Checkout_Birthday::register();
 		}
 
 		if ( is_admin() ) {

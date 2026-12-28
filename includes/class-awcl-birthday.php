@@ -185,12 +185,15 @@ final class AWCL_Birthday {
 				)
 			);
 
-			if ( ! empty( $existing->birthday ) ) {
+			$is_sentinel_existing = ! empty( $existing->birthday ) && 0 === strpos( (string) $existing->birthday, '1904-' );
+			$is_real_year_new     = 0 !== strpos( $ymd, '1904-' );
+
+			if ( ! empty( $existing->birthday ) && ! ( $is_sentinel_existing && $is_real_year_new ) ) {
 				self::debug_log( 'already_set ' . $email . ' ' . $ymd );
 				return $data;
 			}
 
-			$updated = AWCL_Database::set_birthday_if_empty( (int) $existing->id, $ymd );
+			$updated = AWCL_Database::set_birthday_if_empty( (int) $existing->id, $ymd, $is_real_year_new );
 			self::debug_log(
 				( $updated ? 'stamped ' : 'update_failed ' ) . $email . ' ' . $ymd
 				. ' db=' . AWCL_Database::last_error()
@@ -204,27 +207,37 @@ final class AWCL_Birthday {
 	}
 
 	/**
-	 * Admin Status cell for the birthday custom field.
+	 * Admin Status cell for the birthday custom field & checkout birthday collection.
 	 */
 	public static function admin_status_text(): string {
-		if ( ! AWCL_Admin::is_birthday_collection_enabled() ) {
+		$parts = array();
+
+		if ( AWCL_Admin::is_birthday_collection_enabled() ) {
+			if ( ! AWCL_Database::custom_fields_table_exists() ) {
+				$parts[] = __( 'Widget: Custom fields table missing', 'amelia-wc-customer-link' );
+			} else {
+				$id = self::stored_field_id();
+				if ( $id <= 0 || ! AWCL_Database::custom_field_is_customer_datepicker( $id ) ) {
+					$parts[] = __( 'Widget: Not created yet', 'amelia-wc-customer-link' );
+				} else {
+					$parts[] = sprintf(
+						/* translators: %d: Amelia custom field ID */
+						__( 'Widget: Date of birth (ID %d)', 'amelia-wc-customer-link' ),
+						$id
+					);
+				}
+			}
+		}
+
+		if ( AWCL_Admin::is_checkout_birthday_enabled() ) {
+			$parts[] = __( 'WooCommerce Checkout: Month + Day enabled', 'amelia-wc-customer-link' );
+		}
+
+		if ( array() === $parts ) {
 			return __( 'Disabled', 'amelia-wc-customer-link' );
 		}
 
-		if ( ! AWCL_Database::custom_fields_table_exists() ) {
-			return __( 'Custom fields table missing', 'amelia-wc-customer-link' );
-		}
-
-		$id = self::stored_field_id();
-		if ( $id <= 0 || ! AWCL_Database::custom_field_is_customer_datepicker( $id ) ) {
-			return __( 'Not created yet', 'amelia-wc-customer-link' );
-		}
-
-		return sprintf(
-			/* translators: %d: Amelia custom field ID */
-			__( 'Date of birth (ID %d)', 'amelia-wc-customer-link' ),
-			$id
-		);
+		return implode( ' · ', $parts );
 	}
 
 	/**

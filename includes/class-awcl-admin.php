@@ -27,6 +27,12 @@ final class AWCL_Admin {
 
 	public const OPTION_COLLECT_BIRTHDAY = 'awcl_collect_birthday_on_booking';
 
+	public const OPTION_COLLECT_BIRTHDAY_CHECKOUT = 'awcl_collect_birthday_on_checkout';
+
+	public const OPTION_CHECKOUT_BIRTHDAY_PROMO = 'awcl_checkout_birthday_promo_text';
+
+	public const OPTION_CHECKOUT_BIRTHDAY_HIDE = 'awcl_checkout_birthday_hide_saved';
+
 	public const OPTION_BIRTHDAY_CF_ID = 'awcl_birthday_cf_id';
 
 	public const OPTION_MARK_FIRST_VISIT = 'awcl_mark_first_visit_appointments';
@@ -83,6 +89,35 @@ final class AWCL_Admin {
 	 */
 	public static function is_birthday_collection_enabled(): bool {
 		return 1 === (int) get_option( self::OPTION_COLLECT_BIRTHDAY, 0 );
+	}
+
+	/**
+	 * Whether to collect Month + Day birthday on native WooCommerce Block Checkout.
+	 */
+	public static function is_checkout_birthday_enabled(): bool {
+		return 1 === (int) get_option( self::OPTION_COLLECT_BIRTHDAY_CHECKOUT, 0 );
+	}
+
+	/**
+	 * Promo text shown above the WooCommerce Block Checkout birthday dropdowns.
+	 */
+	public static function get_checkout_birthday_promo_text(): string {
+		$raw = get_option( self::OPTION_CHECKOUT_BIRTHDAY_PROMO, null );
+		if ( null === $raw ) {
+			return AWCL_Checkout_Birthday::DEFAULT_PROMO;
+		}
+		return is_string( $raw ) ? trim( wp_strip_all_tags( $raw ) ) : '';
+	}
+
+	/**
+	 * Whether to hide the checkout birthday fields when the logged-in user already has a birthday saved.
+	 */
+	public static function should_hide_checkout_birthday_when_saved(): bool {
+		$raw = get_option( self::OPTION_CHECKOUT_BIRTHDAY_HIDE, null );
+		if ( null === $raw ) {
+			return true;
+		}
+		return 1 === (int) $raw;
 	}
 
 	/**
@@ -161,6 +196,12 @@ final class AWCL_Admin {
 		update_option( self::OPTION_SEND_EMAIL, ! empty( $_POST['awcl_send_new_user_email_on_auto_create'] ) ? 1 : 0 );
 		update_option( self::OPTION_MAILCHIMP_SUBSCRIBE, ! empty( $_POST['awcl_subscribe_mailchimp_on_customer_add'] ) ? 1 : 0 );
 		update_option( self::OPTION_COLLECT_BIRTHDAY, ! empty( $_POST['awcl_collect_birthday_on_booking'] ) ? 1 : 0 );
+		update_option( self::OPTION_COLLECT_BIRTHDAY_CHECKOUT, ! empty( $_POST['awcl_collect_birthday_on_checkout'] ) ? 1 : 0 );
+		update_option( self::OPTION_CHECKOUT_BIRTHDAY_HIDE, ! empty( $_POST['awcl_checkout_birthday_hide_saved'] ) ? 1 : 0 );
+
+		$promo_raw = isset( $_POST['awcl_checkout_birthday_promo_text'] ) ? wp_unslash( (string) $_POST['awcl_checkout_birthday_promo_text'] ) : '';
+		update_option( self::OPTION_CHECKOUT_BIRTHDAY_PROMO, trim( sanitize_text_field( $promo_raw ) ) );
+
 		update_option( self::OPTION_MARK_FIRST_VISIT, ! empty( $_POST['awcl_mark_first_visit_appointments'] ) ? 1 : 0 );
 		update_option( self::OPTION_STAFF_CUSTOMER_SWITCHING, ! empty( $_POST['awcl_staff_customer_switching'] ) ? 1 : 0 );
 
@@ -299,8 +340,11 @@ final class AWCL_Admin {
 		$auto_create         = self::is_auto_create_enabled();
 		$send_email          = self::should_send_new_user_email();
 		$mailchimp_subscribe = self::is_mailchimp_subscribe_on_customer_add_enabled();
-		$collect_birthday    = self::is_birthday_collection_enabled();
-		$mark_first_visit    = self::is_first_visit_marking_enabled();
+		$collect_birthday          = self::is_birthday_collection_enabled();
+		$collect_birthday_checkout = self::is_checkout_birthday_enabled();
+		$checkout_birthday_promo   = self::get_checkout_birthday_promo_text();
+		$checkout_birthday_hide    = self::should_hide_checkout_birthday_when_saved();
+		$mark_first_visit          = self::is_first_visit_marking_enabled();
 		$first_visit_label   = self::get_first_visit_label();
 		$staff_switching     = self::is_staff_customer_switching_enabled();
 
@@ -416,7 +460,7 @@ final class AWCL_Admin {
 									/>
 									<?php
 									esc_html_e(
-										'Enable birthday collection on booking widget',
+										'Collect Date of birth (with year) on Amelia booking widget',
 										'amelia-wc-customer-link'
 									);
 									?>
@@ -424,11 +468,67 @@ final class AWCL_Admin {
 								<p class="description">
 									<?php
 									esc_html_e(
-										'Adds an optional Date of birth field to Amelia step-by-step and catalog booking widgets (customer custom field). The widget uses a native date input (browser year dropdown). For existing Amelia customers, Confirm copies the date onto native Date of birth (fill-if-empty; does not overwrite). WooCommerce checkout does not show a birthday field. Requires Amelia Custom Fields. Turning this off does not delete the custom field.',
+										'Adds an optional Date of birth field to Amelia step-by-step and catalog booking widgets (customer custom field with native date picker). Copies the date onto Amelia’s native Date of birth (fill-if-empty; upgrades 1904 sentinel dates to real years). Requires Amelia Custom Fields. Turning this off does not delete the custom field.',
 										'amelia-wc-customer-link'
 									);
 									?>
 								</p>
+
+								<p style="margin-top:1em;">
+									<label>
+										<input
+											type="checkbox"
+											name="awcl_collect_birthday_on_checkout"
+											value="1"
+											<?php checked( $collect_birthday_checkout ); ?>
+										/>
+										<?php
+										esc_html_e(
+											'Collect Birthday month & day (no year) on WooCommerce Block Checkout',
+											'amelia-wc-customer-link'
+										);
+										?>
+									</label>
+								</p>
+								<p class="description">
+									<?php
+									esc_html_e(
+										'Adds optional Birthday month and Birthday day dropdowns natively to WooCommerce Block Checkout. Saves MM/DD to Order & User meta, writes 1904-MM-DD (sentinel leap year) to Amelia’s native Date of birth when empty so it appears under Amelia → Customers, and syncs MM/DD to Mailchimp’s audience birthday merge field for subscribed contacts.',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</p>
+								<div style="margin:0.75em 0 0 1.75em;">
+									<p>
+										<label for="awcl_checkout_birthday_promo_text">
+											<?php esc_html_e( 'Text above checkout birthday fields', 'amelia-wc-customer-link' ); ?>
+										</label><br />
+										<input
+											type="text"
+											class="large-text"
+											id="awcl_checkout_birthday_promo_text"
+											name="awcl_checkout_birthday_promo_text"
+											value="<?php echo esc_attr( $checkout_birthday_promo ); ?>"
+											placeholder="<?php echo esc_attr( AWCL_Checkout_Birthday::DEFAULT_PROMO ); ?>"
+										/>
+									</p>
+									<p style="margin-top:0.5em;">
+										<label>
+											<input
+												type="checkbox"
+												name="awcl_checkout_birthday_hide_saved"
+												value="1"
+												<?php checked( $checkout_birthday_hide ); ?>
+											/>
+											<?php
+											esc_html_e(
+												'Hide checkout birthday fields for logged-in customers who already have a birthday on file',
+												'amelia-wc-customer-link'
+											);
+											?>
+										</label>
+									</p>
+								</div>
 							</td>
 						</tr>
 						<tr>
