@@ -484,7 +484,7 @@ final class AWCL_Admin {
 										/>
 										<?php
 										esc_html_e(
-											'Collect Birthday month & day (no year) on WooCommerce Block Checkout',
+											'Collect Date of birth on WooCommerce Block Checkout',
 											'amelia-wc-customer-link'
 										);
 										?>
@@ -493,7 +493,7 @@ final class AWCL_Admin {
 								<p class="description">
 									<?php
 									esc_html_e(
-										'Adds optional Birthday month and Birthday day dropdowns natively to WooCommerce Block Checkout. Saves MM/DD to Order & User meta, writes 1904-MM-DD (sentinel leap year) to Amelia’s native Date of birth when empty so it appears under Amelia → Customers, and syncs MM/DD to Mailchimp’s audience birthday merge field for subscribed contacts.',
+										'Adds a single optional native Date of birth input (browser calendar / year picker) to WooCommerce Block Checkout. Saves YYYY-MM-DD to Order & User meta and Amelia’s native Date of birth when empty (visible under Amelia → Customers), and syncs MM/DD to Mailchimp’s audience birthday merge field for subscribed contacts.',
 										'amelia-wc-customer-link'
 									);
 									?>

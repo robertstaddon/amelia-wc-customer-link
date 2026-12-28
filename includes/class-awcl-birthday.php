@@ -230,7 +230,7 @@ final class AWCL_Birthday {
 		}
 
 		if ( AWCL_Admin::is_checkout_birthday_enabled() ) {
-			$parts[] = __( 'WooCommerce Checkout: Month + Day enabled', 'amelia-wc-customer-link' );
+			$parts[] = __( 'WooCommerce Checkout: Date of birth enabled', 'amelia-wc-customer-link' );
 		}
 
 		if ( array() === $parts ) {

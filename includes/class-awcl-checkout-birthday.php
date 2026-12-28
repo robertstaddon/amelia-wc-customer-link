@@ -1,13 +1,13 @@
 <?php
 /**
- * Optional WooCommerce Block Checkout birthday collection (Month + Day, no year).
+ * Optional WooCommerce Block Checkout birthday collection (single native date field).
  *
- * - Registers native Additional Checkout Fields (Birthday month + Birthday day)
- * - Injects customizable promo text above the dropdowns
- * - Optionally hides fields for logged-in customers who already have a birthday on file
- * - Stores MM/DD in WC order meta and WP user meta
- * - Writes 1904-MM-DD (sentinel leap year) to Amelia's native birthday column when empty
- * - Syncs MM/DD to Mailchimp's audience birthday merge field(s) (e.g. MMERGE10) for subscribed contacts
+ * - Registers a single native Date of birth field (`type => date` on WC 11.2+, graceful text fallback on older WC)
+ * - Injects customizable promo text above the field
+ * - Optionally hides the field for logged-in customers who already have a birthday on file
+ * - Stores YYYY-MM-DD and MM/DD in WC order meta and WP user meta
+ * - Writes real YYYY-MM-DD to Amelia's native birthday column when empty (and upgrades legacy 1904 sentinel dates)
+ * - Syncs MM/DD (and real YYYY-MM-DD for date-type DOB fields) to Mailchimp for subscribed contacts
  *
  * @package Amelia_WC_Customer_Link
  */
@@ -20,10 +20,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class AWCL_Checkout_Birthday {
 
-	public const MONTH_FIELD       = 'awcl/birthday-month';
-	public const DAY_FIELD         = 'awcl/birthday-day';
-	public const SENTINEL_YEAR     = '1904'; // Leap year so Feb 29 is valid in MySQL DATE.
+	public const BIRTHDAY_FIELD    = 'awcl/birthday';
 	public const META_BIRTHDAY_MD  = '_awcl_birthday_md';
+	public const META_BIRTHDAY_YMD = '_awcl_birthday_ymd';
 	public const LEGACY_META_MD    = '_awbf_birthday_md';
 	public const CRON_SYNC_HOOK    = 'awcl_sync_checkout_birthday_mc';
 	public const DEFAULT_PROMO     = 'Receive a special discount on your birthday';
@@ -46,7 +45,14 @@ final class AWCL_Checkout_Birthday {
 	}
 
 	/**
-	 * Register optional Month + Day birthday dropdowns natively on WooCommerce Block Checkout.
+	 * Whether WooCommerce Blocks supports native `date` additional checkout fields (WC 11.2+).
+	 */
+	public static function supports_native_date_field(): bool {
+		return class_exists( 'Automattic\\WooCommerce\\Blocks\\Domain\\Services\\CheckoutFieldTypes\\DateFieldType' );
+	}
+
+	/**
+	 * Register a single optional Date of birth field natively on WooCommerce Block Checkout.
 	 */
 	public static function maybe_register_fields(): void {
 		if ( ! AWCL_Admin::is_checkout_birthday_enabled() ) {
@@ -59,85 +65,62 @@ final class AWCL_Checkout_Birthday {
 			return;
 		}
 
-		$months = array(
-			array( 'value' => '01', 'label' => __( 'January', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '02', 'label' => __( 'February', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '03', 'label' => __( 'March', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '04', 'label' => __( 'April', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '05', 'label' => __( 'May', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '06', 'label' => __( 'June', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '07', 'label' => __( 'July', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '08', 'label' => __( 'August', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '09', 'label' => __( 'September', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '10', 'label' => __( 'October', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '11', 'label' => __( 'November', 'amelia-wc-customer-link' ) ),
-			array( 'value' => '12', 'label' => __( 'December', 'amelia-wc-customer-link' ) ),
+		$field = array(
+			'id'                         => self::BIRTHDAY_FIELD,
+			'label'                      => __( 'Date of birth', 'amelia-wc-customer-link' ),
+			'optionalLabel'              => __( 'Date of birth (optional)', 'amelia-wc-customer-link' ),
+			'location'                   => 'order',
+			'required'                   => false,
+			'show_in_order_confirmation' => false,
 		);
 
-		$days = array();
-		for ( $d = 1; $d <= 31; $d++ ) {
-			$val    = str_pad( (string) $d, 2, '0', STR_PAD_LEFT );
-			$days[] = array(
-				'value' => $val,
-				'label' => (string) $d,
+		if ( self::supports_native_date_field() ) {
+			$field['type'] = 'date';
+			$field['min']  = '-P120Y';
+			$field['max']  = 'P0D';
+		} else {
+			$field['type']       = 'text';
+			$field['attributes'] = array(
+				'autocomplete' => 'bday',
+				'placeholder'  => 'YYYY-MM-DD',
 			);
 		}
 
-		woocommerce_register_additional_checkout_field(
-			array(
-				'id'                         => self::MONTH_FIELD,
-				'label'                      => __( 'Birthday month', 'amelia-wc-customer-link' ),
-				'optionalLabel'              => __( 'Birthday month (optional)', 'amelia-wc-customer-link' ),
-				'location'                   => 'order',
-				'type'                       => 'select',
-				'required'                   => false,
-				'options'                    => $months,
-				'show_in_order_confirmation' => false,
-			)
-		);
-
-		woocommerce_register_additional_checkout_field(
-			array(
-				'id'                         => self::DAY_FIELD,
-				'label'                      => __( 'Birthday day', 'amelia-wc-customer-link' ),
-				'optionalLabel'              => __( 'Birthday day (optional)', 'amelia-wc-customer-link' ),
-				'location'                   => 'order',
-				'type'                       => 'select',
-				'required'                   => false,
-				'options'                    => $days,
-				'show_in_order_confirmation' => false,
-			)
-		);
+		woocommerce_register_additional_checkout_field( $field );
 	}
 
 	/**
-	 * Validate submitted birthday day field.
+	 * Validate submitted date on older WooCommerce (< 11.2) fallback text fields.
 	 *
 	 * @param \WP_Error $errors      Error bag.
 	 * @param string    $field_key   Field ID.
 	 * @param mixed     $field_value Submitted value.
 	 */
 	public static function validate_field( $errors, string $field_key, $field_value ): void {
-		if ( ! $errors instanceof \WP_Error ) {
-			return;
-		}
-		if ( self::DAY_FIELD !== $field_key ) {
+		if ( ! $errors instanceof \WP_Error || self::BIRTHDAY_FIELD !== $field_key ) {
 			return;
 		}
 
-		$day = trim( (string) $field_value );
-		if ( '' === $day ) {
+		$raw = trim( (string) $field_value );
+		if ( '' === $raw ) {
 			return;
 		}
 
-		$day_int = (int) $day;
-		if ( $day_int < 1 || $day_int > 31 ) {
-			$errors->add( 'awcl_invalid_bday_day', __( 'Please select a valid birthday day.', 'amelia-wc-customer-link' ) );
+		// WC 11.2+ native DateFieldType already validates YYYY-MM-DD and min/max.
+		if ( self::supports_native_date_field() ) {
+			return;
+		}
+
+		if ( '' === AWCL_Database::normalize_ymd( $raw ) ) {
+			$errors->add(
+				'awcl_invalid_birthday',
+				__( 'Please enter a valid date of birth (YYYY-MM-DD).', 'amelia-wc-customer-link' )
+			);
 		}
 	}
 
 	/**
-	 * Enqueue tiny script and CSS on Checkout to show customizable promo text above the dropdowns.
+	 * Enqueue tiny script and CSS on Checkout to show customizable promo text above the date field.
 	 */
 	public static function maybe_enqueue_assets(): void {
 		if ( is_admin() || ! function_exists( 'is_checkout' ) || ! is_checkout() ) {
@@ -172,8 +155,7 @@ final class AWCL_Checkout_Birthday {
 		$config = wp_json_encode(
 			array(
 				'promoText' => $promo,
-				'monthId'   => self::MONTH_FIELD,
-				'dayId'     => self::DAY_FIELD,
+				'fieldId'   => self::BIRTHDAY_FIELD,
 			)
 		);
 
@@ -183,7 +165,7 @@ final class AWCL_Checkout_Birthday {
 	}
 
 	/**
-	 * Persist Month + Day birthday to Order meta, WP user meta, Amelia (1904-MM-DD), and Mailchimp.
+	 * Persist Date of birth to Order meta, WP user meta, Amelia native birthday, and Mailchimp.
 	 *
 	 * @param mixed $order Processed WooCommerce order.
 	 */
@@ -193,29 +175,24 @@ final class AWCL_Checkout_Birthday {
 				return;
 			}
 
-			$month = trim( (string) $order->get_meta( '_wc_other/' . self::MONTH_FIELD ) );
-			$day   = trim( (string) $order->get_meta( '_wc_other/' . self::DAY_FIELD ) );
-
-			if ( '' === $month || '' === $day ) {
+			$raw = trim( (string) $order->get_meta( '_wc_other/' . self::BIRTHDAY_FIELD ) );
+			if ( '' === $raw ) {
 				return;
 			}
 
-			$m_int = (int) $month;
-			$d_int = (int) $day;
-			if ( ! checkdate( $m_int, $d_int, (int) self::SENTINEL_YEAR ) ) {
+			$ymd = AWCL_Database::normalize_ymd( $raw );
+			if ( '' === $ymd ) {
 				return;
 			}
 
-			$mm  = str_pad( (string) $m_int, 2, '0', STR_PAD_LEFT );
-			$dd  = str_pad( (string) $d_int, 2, '0', STR_PAD_LEFT );
-			$md  = "{$mm}/{$dd}";
-			$ymd = self::SENTINEL_YEAR . "-{$mm}-{$dd}";
+			$md = substr( $ymd, 5, 2 ) . '/' . substr( $ymd, 8, 2 );
 
 			// Guard against double-processing when both Store API and classic hooks fire.
-			if ( $md === (string) $order->get_meta( self::META_BIRTHDAY_MD ) ) {
+			if ( $ymd === (string) $order->get_meta( self::META_BIRTHDAY_YMD ) ) {
 				return;
 			}
 
+			$order->update_meta_data( self::META_BIRTHDAY_YMD, $ymd );
 			$order->update_meta_data( self::META_BIRTHDAY_MD, $md );
 			$order->save_meta_data();
 
@@ -223,22 +200,21 @@ final class AWCL_Checkout_Birthday {
 			$email   = strtolower( sanitize_email( (string) $order->get_billing_email() ) );
 
 			if ( $user_id > 0 ) {
+				update_user_meta( $user_id, self::META_BIRTHDAY_YMD, $ymd );
 				update_user_meta( $user_id, self::META_BIRTHDAY_MD, $md );
 			}
 
-			// Write sentinel-year DATE (1904-MM-DD) into Amelia customer table if currently empty.
+			// Write real YYYY-MM-DD into Amelia customer table if currently empty (or upgrade legacy 1904 sentinel).
 			self::stamp_amelia_customer_birthday( $email, $user_id, $ymd );
 
-			// Sync MM/DD to Mailchimp audience birthday merge field(s) if already subscribed.
+			// Sync birthday to Mailchimp audience birthday merge field(s) if already subscribed.
 			if ( '' !== $email && is_email( $email ) ) {
-				$synced = AWCL_Mailchimp::sync_checkout_birthday_md( $email, $md );
+				$synced = AWCL_Mailchimp::sync_checkout_birthday_md( $email, $md, $ymd );
 				if ( ! $synced ) {
-					// Brand-new checkout opt-ins are queued asynchronously by Mailchimp for WooCommerce;
-					// schedule one lightweight follow-up sync after the subscriber job runs.
 					$opted_in = '1' === (string) $order->get_meta( 'mailchimp_woocommerce_is_subscribed' )
 						|| ( $user_id > 0 && '1' === (string) get_user_meta( $user_id, 'mailchimp_woocommerce_is_subscribed', true ) );
-					if ( $opted_in && ! wp_next_scheduled( self::CRON_SYNC_HOOK, array( $email, $md ) ) ) {
-						wp_schedule_single_event( time() + 90, self::CRON_SYNC_HOOK, array( $email, $md ) );
+					if ( $opted_in && ! wp_next_scheduled( self::CRON_SYNC_HOOK, array( $email, $ymd ) ) ) {
+						wp_schedule_single_event( time() + 90, self::CRON_SYNC_HOOK, array( $email, $ymd ) );
 					}
 				}
 			}
@@ -250,9 +226,15 @@ final class AWCL_Checkout_Birthday {
 	/**
 	 * Delayed single-event Mailchimp sync after Mailchimp for WooCommerce processes a new checkout opt-in.
 	 */
-	public static function handle_scheduled_mailchimp_sync( string $email, string $md ): void {
+	public static function handle_scheduled_mailchimp_sync( string $email, string $value ): void {
 		try {
-			AWCL_Mailchimp::sync_checkout_birthday_md( $email, $md );
+			$ymd = AWCL_Database::normalize_ymd( $value );
+			if ( '' !== $ymd ) {
+				$md = substr( $ymd, 5, 2 ) . '/' . substr( $ymd, 8, 2 );
+				AWCL_Mailchimp::sync_checkout_birthday_md( $email, $md, $ymd );
+			} else {
+				AWCL_Mailchimp::sync_checkout_birthday_md( $email, $value );
+			}
 		} catch ( Throwable $e ) {
 			AWCL_Hooks::log_throwable( $e, 'checkout_birthday_cron_sync' );
 		}
@@ -277,15 +259,18 @@ final class AWCL_Checkout_Birthday {
 			$user_id  = (int) $user->ID;
 			$email    = strtolower( (string) $user->user_email );
 			$md       = self::get_user_birthday_md( $user_id );
-			$full_ymd = null;
+			$full_ymd = trim( (string) get_user_meta( $user_id, self::META_BIRTHDAY_YMD, true ) );
+			$full_ymd = '' !== $full_ymd ? $full_ymd : null;
 
 			$amelia_customer = AWCL_Database::get_customer_by_external_id( $user_id );
 			if ( ! $amelia_customer && '' !== $email ) {
 				$amelia_customer = AWCL_Database::get_customer_by_email( $email );
 			}
 			if ( $amelia_customer && ! empty( $amelia_customer->birthday ) ) {
-				$full_ymd = (string) $amelia_customer->birthday;
-				if ( '' === $md && preg_match( '/^\d{4}-(\d{2})-(\d{2})$/', $full_ymd, $m ) ) {
+				if ( null === $full_ymd || 0 === strpos( $full_ymd, '1904-' ) ) {
+					$full_ymd = (string) $amelia_customer->birthday;
+				}
+				if ( '' === $md && preg_match( '/^\d{4}-(\d{2})-(\d{2})$/', (string) $amelia_customer->birthday, $m ) ) {
 					$md = $m[1] . '/' . $m[2];
 				}
 			}
@@ -344,6 +329,11 @@ final class AWCL_Checkout_Birthday {
 			return '';
 		}
 
+		$ymd = AWCL_Database::normalize_ymd( (string) get_user_meta( $user_id, self::META_BIRTHDAY_YMD, true ) );
+		if ( '' !== $ymd ) {
+			return substr( $ymd, 5, 2 ) . '/' . substr( $ymd, 8, 2 );
+		}
+
 		$md = trim( (string) get_user_meta( $user_id, self::META_BIRTHDAY_MD, true ) );
 		if ( '' !== $md ) {
 			return $md;
@@ -353,7 +343,8 @@ final class AWCL_Checkout_Birthday {
 	}
 
 	/**
-	 * Stamp 1904-MM-DD onto Amelia customer's native birthday column when currently empty.
+	 * Stamp YYYY-MM-DD onto Amelia customer's native birthday column when empty
+	 * (or upgrade a legacy 1904 sentinel date to a real year).
 	 */
 	private static function stamp_amelia_customer_birthday( string $email, int $wp_user_id, string $ymd ): void {
 		$customer = $wp_user_id > 0 ? AWCL_Database::get_customer_by_external_id( $wp_user_id ) : null;
@@ -364,6 +355,6 @@ final class AWCL_Checkout_Birthday {
 			return;
 		}
 
-		AWCL_Database::set_birthday_if_empty( (int) $customer->id, $ymd, false );
+		AWCL_Database::set_birthday_if_empty( (int) $customer->id, $ymd, true );
 	}
 }

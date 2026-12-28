@@ -10,11 +10,11 @@
 		if (document.querySelector('.awcl-checkout-birthday-promo')) {
 			return true;
 		}
-		var monthField = document.querySelector('[id*="awcl-birthday-month"], [name*="awcl/birthday-month"]');
-		if (!monthField) {
+		var field = document.querySelector('[id*="awcl-birthday"], [name*="awcl/birthday"]');
+		if (!field) {
 			return false;
 		}
-		var wrapper = monthField.closest('.wc-block-components-select-input, .wc-block-components-combobox, .form-row') || monthField.parentElement;
+		var wrapper = field.closest('.wc-block-components-text-input, .wc-block-components-date-input, .wc-block-components-select-input, .form-row') || field.parentElement;
 		if (!wrapper || !wrapper.parentElement) {
 			return false;
 		}

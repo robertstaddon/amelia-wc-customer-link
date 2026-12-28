@@ -2,6 +2,13 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.7.1 — 2026-12-28
+
+### Changed
+
+- Replaced the two Month + Day select dropdowns on WooCommerce Block Checkout with a single native `date` additional checkout field (`awcl/birthday`, using WooCommerce 11.2+ `DateFieldType` with `-P120Y`..`P0D` bounds and browser calendar/year picker, matching Amelia’s native date input).
+- Saves the customer’s real `YYYY-MM-DD` date directly to Amelia’s native `birthday` column when empty (and upgrades any legacy `1904-*` sentinel dates), while continuing to sync `MM/DD` dynamically to Mailchimp’s `birthday`-type merge field (`MMERGE10`).
+
 ## 1.7.0 — 2026-12-28
 
 ### Added

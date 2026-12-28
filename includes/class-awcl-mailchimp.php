@@ -482,18 +482,18 @@ final class AWCL_Mailchimp {
 	}
 
 	/**
-	 * Sync a Month + Day (MM/DD) checkout birthday to Mailchimp for subscribed/pending contacts.
+	 * Sync a checkout birthday (MM/DD plus optional full YYYY-MM-DD) to Mailchimp for subscribed/pending contacts.
 	 *
 	 * Never upgrades a non-subscribed / transactional contact to subscribed.
 	 * Returns true if synced or not needed (e.g. no credentials), false if member is not yet subscribed.
 	 */
-	public static function sync_checkout_birthday_md( string $email, string $md ): bool {
+	public static function sync_checkout_birthday_md( string $email, string $md, ?string $full_ymd = null ): bool {
 		$email = strtolower( trim( $email ) );
 		if ( '' === $email || ! is_email( $email ) ) {
 			return true;
 		}
 
-		$merge = self::build_birthday_merge_fields( $md );
+		$merge = self::build_birthday_merge_fields( $md, $full_ymd );
 		if ( array() === $merge ) {
 			return true;
 		}
