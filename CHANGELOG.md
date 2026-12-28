@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.6.2 — 2026-12-28
+
+### Added
+
+- Optional **Staff customer switching** setting (Amelia → Customer Link → Settings, default off). Grants `switch_to_user` (for the User Switching plugin) to Amelia staff (`amelia_read_appointments`, such as `wpamelia-manager`) strictly for customer/subscriber-only accounts, preventing switches into admins, shop managers, or other staff accounts.
+
 ## 1.6.1 — 2026-12-05
 
 ### Changed

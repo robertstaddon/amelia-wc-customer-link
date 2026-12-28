@@ -33,6 +33,8 @@ final class AWCL_Admin {
 
 	public const OPTION_FIRST_VISIT_LABEL = 'awcl_first_visit_label';
 
+	public const OPTION_STAFF_CUSTOMER_SWITCHING = 'awcl_staff_customer_switching';
+
 	/**
 	 * Register admin hooks.
 	 */
@@ -109,6 +111,13 @@ final class AWCL_Admin {
 	}
 
 	/**
+	 * Whether Amelia staff (e.g. wpamelia-manager) may use User Switching for customer-only accounts.
+	 */
+	public static function is_staff_customer_switching_enabled(): bool {
+		return 1 === (int) get_option( self::OPTION_STAFF_CUSTOMER_SWITCHING, 0 );
+	}
+
+	/**
 	 * Add a page under the Amelia top-level menu.
 	 */
 	public static function add_submenu(): void {
@@ -153,6 +162,7 @@ final class AWCL_Admin {
 		update_option( self::OPTION_MAILCHIMP_SUBSCRIBE, ! empty( $_POST['awcl_subscribe_mailchimp_on_customer_add'] ) ? 1 : 0 );
 		update_option( self::OPTION_COLLECT_BIRTHDAY, ! empty( $_POST['awcl_collect_birthday_on_booking'] ) ? 1 : 0 );
 		update_option( self::OPTION_MARK_FIRST_VISIT, ! empty( $_POST['awcl_mark_first_visit_appointments'] ) ? 1 : 0 );
+		update_option( self::OPTION_STAFF_CUSTOMER_SWITCHING, ! empty( $_POST['awcl_staff_customer_switching'] ) ? 1 : 0 );
 
 		$label_raw = isset( $_POST['awcl_first_visit_label'] ) ? wp_unslash( (string) $_POST['awcl_first_visit_label'] ) : '';
 		$label     = sanitize_text_field( $label_raw );
@@ -292,6 +302,7 @@ final class AWCL_Admin {
 		$collect_birthday    = self::is_birthday_collection_enabled();
 		$mark_first_visit    = self::is_first_visit_marking_enabled();
 		$first_visit_label   = self::get_first_visit_label();
+		$staff_switching     = self::is_staff_customer_switching_enabled();
 
 		?>
 		<div class="wrap">
@@ -465,6 +476,33 @@ final class AWCL_Admin {
 										/* translators: %s: example prefixed service name */
 										esc_html__( 'Shown before the service name, e.g. “%s”.', 'amelia-wc-customer-link' ),
 										esc_html( $first_visit_label . ' · Hyperbaric Chamber 1 hr.' )
+									);
+									?>
+								</p>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Staff customer switching', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_staff_customer_switching"
+										value="1"
+										<?php checked( $staff_switching ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Allow Amelia staff to switch into customer accounts via User Switching',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+								<p class="description">
+									<?php
+									esc_html_e(
+										'Grants the switch_to_user capability to Amelia staff (users with amelia_read_appointments, such as wpamelia-manager) strictly for customer/subscriber-only accounts. Staff can never switch into administrators, shop managers, or other staff accounts. Requires the User Switching plugin.',
+										'amelia-wc-customer-link'
 									);
 									?>
 								</p>
