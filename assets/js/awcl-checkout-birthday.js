@@ -3,15 +3,16 @@
 	'use strict';
 
 	var SELECTOR = [
-		'[id*="awcl-birthday"]',
-		'[id*="awcl_birthday"]',
-		'[id*="awcl/birthday"]',
-		'[name*="awcl/birthday"]',
-		'[name*="awcl-birthday"]',
-		'[name*="awcl_birthday"]',
-		'.wc-block-checkout__additional-information-fields input[type="date"]',
-		'.wp-block-woocommerce-checkout-additional-information-block input[type="date"]',
-		'.wc-block-checkout__additional-fields input[type="date"]'
+		'input[id*="awcl-birthday"]',
+		'input[id*="awcl_birthday"]',
+		'input[id*="awcl/birthday"]',
+		'input[name*="awcl/birthday"]',
+		'input[name*="awcl-birthday"]',
+		'input[name*="awcl_birthday"]',
+		'select[id*="awcl-birthday"]',
+		'select[name*="awcl/birthday"]',
+		'.wc-block-components-address-form__awcl-birthday input',
+		'#order-fields input[type="date"]'
 	].join(', ');
 
 	function getPromoText() {
@@ -34,7 +35,7 @@
 			return false;
 		}
 		var wrapper = field.closest(
-			'.wc-block-components-text-input, .wc-block-components-date-input, .wc-block-components-select-input, .wc-block-components-combobox, .form-row'
+			'.wc-block-components-address-form__awcl-birthday, .wc-block-components-text-input, .wc-block-components-date-input, .wc-block-components-select-input, .wc-block-components-combobox, .form-row'
 		) || field.parentElement;
 		if (!wrapper || !wrapper.parentElement) {
 			return false;

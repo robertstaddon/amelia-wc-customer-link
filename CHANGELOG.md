@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.7.4 — 2026-12-29
+
+### Fixed
+
+- Restricted Checkout birthday promo selector to form elements (`input` / `select`) so `[id*="awcl-birthday"]` no longer matches `<link id="awcl-birthday-css">` in `<head>` and injects the promo text outside `<body>`. Added full-width flex/grid rules so the promo text spans cleanly above the Date of birth field inside WooCommerce Block Checkout’s address-form container.
+
 ## 1.7.3 — 2026-12-29
 
 ### Fixed
