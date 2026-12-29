@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.7.3 — 2026-12-29
+
+### Fixed
+
+- Checkout birthday promo text now uses `wp_localize_script()`, waits for deferred script/DOM load instead of bailing out early under JS defer/combine, and matches WooCommerce Block Checkout’s native `date` field selectors (`awcl_birthday`, `awcl-birthday`, and `input[type="date"]` inside the Additional Order Information block).
+
 ## 1.7.2 — 2026-12-28
 
 ### Fixed

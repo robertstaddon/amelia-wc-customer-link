@@ -152,16 +152,14 @@ final class AWCL_Checkout_Birthday {
 			true
 		);
 
-		$config = wp_json_encode(
+		wp_localize_script(
+			$handle,
+			'awclCheckoutBirthday',
 			array(
 				'promoText' => $promo,
 				'fieldId'   => self::BIRTHDAY_FIELD,
 			)
 		);
-
-		if ( false !== $config ) {
-			wp_add_inline_script( $handle, 'window.awclCheckoutBirthday = ' . $config . ';', 'before' );
-		}
 	}
 
 	/**
