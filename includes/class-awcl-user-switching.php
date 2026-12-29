@@ -48,8 +48,8 @@ final class AWCL_User_Switching {
 			return $allcaps;
 		}
 
-		// Acting user must be non-admin Amelia staff (e.g. wpamelia-manager).
-		if ( empty( $allcaps['amelia_read_appointments'] ) ) {
+		// Acting user must be non-admin Amelia staff/manager (never wpamelia-customer, which holds amelia_read_appointments).
+		if ( empty( $allcaps['amelia_read_others_appointments'] ) && empty( $allcaps['amelia_read_customers'] ) ) {
 			return $allcaps;
 		}
 
@@ -78,7 +78,7 @@ final class AWCL_User_Switching {
 			return false;
 		}
 
-		$allowed_roles = (array) apply_filters( 'awcl_switchable_customer_roles', array( 'customer', 'subscriber' ) );
+		$allowed_roles = (array) apply_filters( 'awcl_switchable_customer_roles', array( 'customer', 'subscriber', 'wpamelia-customer' ) );
 		foreach ( $roles as $role ) {
 			if ( ! in_array( $role, $allowed_roles, true ) ) {
 				return false;
@@ -86,7 +86,10 @@ final class AWCL_User_Switching {
 		}
 
 		$disallowed_caps = array(
-			'amelia_read_appointments',
+			'amelia_read_others_appointments',
+			'amelia_read_others_customers',
+			'amelia_read_customers',
+			'amelia_write_appointments',
 			'amelia_read_settings',
 			'edit_posts',
 			'manage_woocommerce',

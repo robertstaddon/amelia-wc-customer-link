@@ -601,7 +601,7 @@ final class AWCL_Admin {
 								<p class="description">
 									<?php
 									esc_html_e(
-										'Grants the switch_to_user capability to Amelia staff (users with amelia_read_appointments, such as wpamelia-manager) strictly for customer/subscriber-only accounts. Staff can never switch into administrators, shop managers, or other staff accounts. Requires the User Switching plugin.',
+										'Grants the switch_to_user capability to Amelia managers/staff (users with amelia_read_others_appointments or amelia_read_customers, such as wpamelia-manager) strictly for customer/subscriber/wpamelia-customer accounts. Staff can never switch into administrators, shop managers, or other staff accounts. Requires the User Switching plugin.',
 										'amelia-wc-customer-link'
 									);
 									?>

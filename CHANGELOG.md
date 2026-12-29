@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.7.2 — 2026-12-28
+
+### Fixed
+
+- Staff customer switching now checks `amelia_read_others_appointments` / `amelia_read_customers` (instead of `amelia_read_appointments`, which Amelia grants to `wpamelia-customer`) and allows switching into `wpamelia-customer` accounts while strictly blocking `wpamelia-customer` users from switching into anyone.
+
 ## 1.7.1 — 2026-12-28
 
 ### Changed
