@@ -560,6 +560,133 @@ final class AWCL_Database {
 	}
 
 	/**
+	 * Whether any Amelia user row (customer, provider, manager, admin) already uses this email.
+	 * Prevents duplicate-key errors on wp_amelia_users.email UNIQUE index.
+	 */
+	public static function email_exists_in_amelia( string $email ): bool {
+		global $wpdb;
+		$email = strtolower( trim( $email ) );
+		if ( '' === $email || ! self::table_exists() ) {
+			return false;
+		}
+
+		$found = $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT id FROM ' . self::users_table() . '
+				WHERE LOWER(TRIM(email)) = %s
+				LIMIT 1',
+				$email
+			)
+		);
+
+		return ! empty( $found );
+	}
+
+	/**
+	 * Insert a new visible Amelia customer linked to a WordPress user ID.
+	 * Returns the inserted Amelia customer ID, or 0 on failure.
+	 */
+	public static function insert_customer(
+		int $wp_user_id,
+		string $email,
+		string $first_name,
+		string $last_name = '',
+		string $phone = ''
+	): int {
+		global $wpdb;
+		$email = strtolower( trim( $email ) );
+		if ( $wp_user_id <= 0 || '' === $email || ! is_email( $email ) || ! self::table_exists() ) {
+			return 0;
+		}
+
+		$first_name = trim( $first_name );
+		if ( '' === $first_name ) {
+			$parts      = explode( '@', $email );
+			$first_name = '' !== $parts[0] ? $parts[0] : 'Customer';
+		}
+		$last_name = trim( $last_name );
+		$phone     = trim( $phone );
+
+		$locale       = function_exists( 'get_locale' ) ? (string) get_locale() : 'en_US';
+		$translations = wp_json_encode( array( 'defaultLanguage' => '' !== $locale ? $locale : 'en_US' ) );
+
+		$data = array(
+			'status'       => 'visible',
+			'type'         => 'customer',
+			'externalId'   => $wp_user_id,
+			'firstName'    => substr( $first_name, 0, 255 ),
+			'lastName'     => substr( $last_name, 0, 255 ),
+			'email'        => substr( $email, 0, 191 ),
+			'translations' => is_string( $translations ) ? $translations : null,
+			'show'         => 1,
+		);
+		$formats = array( '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%d' );
+
+		if ( '' !== $phone ) {
+			$data['phone'] = substr( $phone, 0, 63 );
+			$formats[]     = '%s';
+		}
+
+		$inserted = $wpdb->insert( self::users_table(), $data, $formats );
+		if ( false === $inserted ) {
+			return 0;
+		}
+
+		return (int) $wpdb->insert_id;
+	}
+
+	/**
+	 * WordPress user IDs that have no linked or email-matching Amelia user row.
+	 * Role filtering (customer-only, non-privileged) is enforced in AWCL_Linker.
+	 *
+	 * @return list<int>
+	 */
+	public static function get_wp_user_ids_missing_amelia(): array {
+		global $wpdb;
+		if ( ! self::table_exists() ) {
+			return array();
+		}
+
+		$amelia = self::users_table();
+		$cap    = $wpdb->prefix . 'capabilities';
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal table/prefix names.
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT DISTINCT wu.ID
+				FROM {$wpdb->users} wu
+				INNER JOIN {$wpdb->usermeta} um
+					ON um.user_id = wu.ID AND um.meta_key = %s
+				LEFT JOIN {$amelia} au_id
+					ON au_id.externalId = wu.ID
+				LEFT JOIN {$amelia} au_em
+					ON LOWER(TRIM(au_em.email)) = LOWER(TRIM(wu.user_email))
+				WHERE wu.ID != 1
+					AND wu.user_email IS NOT NULL
+					AND TRIM(wu.user_email) <> ''
+					AND au_id.id IS NULL
+					AND au_em.id IS NULL
+					AND (
+						um.meta_value LIKE %s
+						OR um.meta_value LIKE %s
+						OR um.meta_value LIKE %s
+					)
+				ORDER BY wu.ID ASC",
+				$cap,
+				'%"customer"%',
+				'%"wpamelia-customer"%',
+				'%"subscriber"%'
+			)
+		);
+
+		if ( ! is_array( $ids ) ) {
+			return array();
+		}
+
+		return array_map( 'intval', $ids );
+	}
+
+	/**
 	 * Unlinked Amelia customer IDs for a WP user email (for user_register healing).
 	 *
 	 * @return list<int>

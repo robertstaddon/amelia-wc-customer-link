@@ -21,6 +21,8 @@ final class AWCL_Admin {
 
 	public const OPTION_AUTO_CREATE = 'awcl_auto_create_wp_on_customer_add';
 
+	public const OPTION_AUTO_CREATE_AMELIA = 'awcl_auto_create_amelia_on_wp_register';
+
 	public const OPTION_SEND_EMAIL = 'awcl_send_new_user_email_on_auto_create';
 
 	public const OPTION_MAILCHIMP_SUBSCRIBE = 'awcl_subscribe_mailchimp_on_customer_add';
@@ -49,6 +51,7 @@ final class AWCL_Admin {
 		add_action( 'admin_post_awcl_save_settings', array( __CLASS__, 'handle_save_settings' ) );
 		add_action( 'admin_post_awcl_link_by_email', array( __CLASS__, 'handle_link_by_email' ) );
 		add_action( 'admin_post_awcl_create_missing', array( __CLASS__, 'handle_create_missing' ) );
+		add_action( 'admin_post_awcl_create_missing_amelia', array( __CLASS__, 'handle_create_missing_amelia' ) );
 	}
 
 	/**
@@ -63,6 +66,18 @@ final class AWCL_Admin {
 	 */
 	public static function is_auto_create_enabled(): bool {
 		return 1 === (int) get_option( self::OPTION_AUTO_CREATE, 0 );
+	}
+
+	/**
+	 * Whether to auto-create and link an Amelia customer when a new WP/WC customer registers.
+	 * Defaults to true until explicitly saved off.
+	 */
+	public static function is_auto_create_amelia_enabled(): bool {
+		$raw = get_option( self::OPTION_AUTO_CREATE_AMELIA, null );
+		if ( null === $raw ) {
+			return true;
+		}
+		return 1 === (int) $raw;
 	}
 
 	/**
@@ -193,6 +208,7 @@ final class AWCL_Admin {
 		self::assert_can_run_tool( 'awcl_save_settings' );
 
 		update_option( self::OPTION_AUTO_CREATE, ! empty( $_POST['awcl_auto_create_wp_on_customer_add'] ) ? 1 : 0 );
+		update_option( self::OPTION_AUTO_CREATE_AMELIA, ! empty( $_POST['awcl_auto_create_amelia_on_wp_register'] ) ? 1 : 0 );
 		update_option( self::OPTION_SEND_EMAIL, ! empty( $_POST['awcl_send_new_user_email_on_auto_create'] ) ? 1 : 0 );
 		update_option( self::OPTION_MAILCHIMP_SUBSCRIBE, ! empty( $_POST['awcl_subscribe_mailchimp_on_customer_add'] ) ? 1 : 0 );
 		update_option( self::OPTION_COLLECT_BIRTHDAY, ! empty( $_POST['awcl_collect_birthday_on_booking'] ) ? 1 : 0 );
@@ -290,6 +306,33 @@ final class AWCL_Admin {
 	}
 
 	/**
+	 * Process create-missing-amelia-customers tool.
+	 */
+	public static function handle_create_missing_amelia(): void {
+		self::assert_can_run_tool( 'awcl_create_missing_amelia' );
+
+		$dry_run = ! isset( $_POST['awcl_apply'] );
+		$result  = AWCL_Linker::batch_create_missing_amelia_customers( $dry_run );
+
+		self::set_notice(
+			array(
+				'tool'    => 'create_amelia',
+				'dry_run' => $dry_run,
+				'ok'      => true,
+				'summary' => sprintf(
+					/* translators: 1: created count, 2: skipped count */
+					__( 'Create missing Amelia customers finished. created=%1$d, skipped=%2$d', 'amelia-wc-customer-link' ),
+					(int) $result['created'],
+					(int) $result['skipped']
+				),
+				'lines'   => $result['lines'],
+			)
+		);
+
+		self::redirect_back();
+	}
+
+	/**
 	 * @param string $nonce_action Nonce action.
 	 */
 	private static function assert_can_run_tool( string $nonce_action ): void {
@@ -326,8 +369,9 @@ final class AWCL_Admin {
 		$wc_ok     = AWCL_Plugin::woocommerce_active();
 		$table_ok  = AWCL_Database::table_exists();
 
-		$linkable_count = $table_ok ? count( AWCL_Database::get_linkable_by_email() ) : 0;
-		$missing_count  = $table_ok ? count( AWCL_Database::get_missing_wp_users() ) : 0;
+		$linkable_count       = $table_ok ? count( AWCL_Database::get_linkable_by_email() ) : 0;
+		$missing_count        = $table_ok ? count( AWCL_Database::get_missing_wp_users() ) : 0;
+		$missing_amelia_count = $table_ok ? AWCL_Linker::count_wp_customers_missing_amelia() : 0;
 
 		$notice = get_transient( self::NOTICE_TRANSIENT . get_current_user_id() );
 		if ( is_array( $notice ) ) {
@@ -338,6 +382,7 @@ final class AWCL_Admin {
 
 		$settings_updated    = isset( $_GET['settings-updated'] ) && '1' === $_GET['settings-updated']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$auto_create         = self::is_auto_create_enabled();
+		$auto_create_amelia  = self::is_auto_create_amelia_enabled();
 		$send_email          = self::should_send_new_user_email();
 		$mailchimp_subscribe = self::is_mailchimp_subscribe_on_customer_add_enabled();
 		$collect_birthday          = self::is_birthday_collection_enabled();
@@ -400,6 +445,33 @@ final class AWCL_Admin {
 									);
 									?>
 								</label>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Auto-create Amelia customer', 'amelia-wc-customer-link' ); ?></th>
+							<td>
+								<label>
+									<input
+										type="checkbox"
+										name="awcl_auto_create_amelia_on_wp_register"
+										value="1"
+										<?php checked( $auto_create_amelia ); ?>
+									/>
+									<?php
+									esc_html_e(
+										'Create and link an Amelia customer (and assign the Amelia Customer role) whenever a new WordPress / WooCommerce customer account is registered',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</label>
+								<p class="description">
+									<?php
+									esc_html_e(
+										'Ensures customers created through Step 1 of the booking flow, WooCommerce registration, or other forms immediately exist in Amelia → Customers and can access the Amelia Customer Panel even before their first booking. Skips administrators, managers, and providers.',
+										'amelia-wc-customer-link'
+									);
+									?>
+								</p>
 							</td>
 						</tr>
 						<tr>
@@ -639,6 +711,10 @@ final class AWCL_Admin {
 						<td><?php echo esc_html( (string) $missing_count ); ?></td>
 					</tr>
 					<tr>
+						<td><?php esc_html_e( 'WP customers with no Amelia customer', 'amelia-wc-customer-link' ); ?></td>
+						<td><?php echo esc_html( (string) $missing_amelia_count ); ?></td>
+					</tr>
+					<tr>
 						<td><?php esc_html_e( 'Birthday custom field', 'amelia-wc-customer-link' ); ?></td>
 						<td><?php echo esc_html( AWCL_Birthday::admin_status_text() ); ?></td>
 					</tr>
@@ -707,6 +783,36 @@ final class AWCL_Admin {
 						onclick="return confirm('<?php echo esc_js( __( 'Create WordPress users for Amelia customers with no account?', 'amelia-wc-customer-link' ) ); ?>');"
 					>
 						<?php esc_html_e( 'Create users', 'amelia-wc-customer-link' ); ?>
+					</button>
+				</p>
+			</form>
+
+			<hr />
+
+			<h2><?php esc_html_e( 'Create missing Amelia customers', 'amelia-wc-customer-link' ); ?></h2>
+			<p class="description">
+				<?php
+				esc_html_e(
+					'Creates linked Amelia customer records (and assigns the Amelia Customer role) for existing WordPress / WooCommerce customer accounts that do not yet exist in Amelia → Customers. Skips WP user #1 and staff/admin roles. Always dry-run first.',
+					'amelia-wc-customer-link'
+				);
+				?>
+			</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<?php wp_nonce_field( 'awcl_create_missing_amelia' ); ?>
+				<input type="hidden" name="action" value="awcl_create_missing_amelia" />
+				<p>
+					<button type="submit" name="awcl_dry_run" value="1" class="button button-secondary">
+						<?php esc_html_e( 'Dry run', 'amelia-wc-customer-link' ); ?>
+					</button>
+					<button
+						type="submit"
+						name="awcl_apply"
+						value="1"
+						class="button button-primary"
+						onclick="return confirm('<?php echo esc_js( __( 'Create linked Amelia customer records for WordPress customers that do not have one yet?', 'amelia-wc-customer-link' ) ); ?>');"
+					>
+						<?php esc_html_e( 'Create Amelia customers', 'amelia-wc-customer-link' ); ?>
 					</button>
 				</p>
 			</form>

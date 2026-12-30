@@ -407,6 +407,232 @@ final class AWCL_Linker {
 	}
 
 	/**
+	 * Whether a WP user is a standard customer account eligible to receive an Amelia customer row.
+	 */
+	public static function is_wp_user_eligible_for_amelia_customer( WP_User $user ): bool {
+		if ( self::is_wp_user_blocked( $user ) ) {
+			return false;
+		}
+
+		$elevated_caps = array(
+			'manage_options',
+			'edit_users',
+			'manage_woocommerce',
+			'edit_shop_orders',
+			'edit_posts',
+			'amelia_read_others_appointments',
+			'amelia_read_others_customers',
+			'amelia_read_customers',
+			'amelia_write_appointments',
+			'amelia_read_settings',
+		);
+
+		foreach ( $elevated_caps as $cap ) {
+			if ( user_can( $user, $cap ) ) {
+				return false;
+			}
+		}
+
+		$allowed_roles = array( self::ROLE_WC_CUSTOMER, self::ROLE_AMELIA_CUSTOMER, 'subscriber' );
+		$roles         = (array) $user->roles;
+		if ( array() === $roles ) {
+			return false;
+		}
+
+		foreach ( $roles as $role ) {
+			if ( ! in_array( $role, $allowed_roles, true ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Ensure a WordPress customer user has a linked Amelia customer row and wpamelia-customer role.
+	 *
+	 * @return array{ok:bool,action:string,message:string,amelia_id:int,wp_user_id:int}
+	 */
+	public static function ensure_amelia_customer_for_wp_user( int $wp_user_id ): array {
+		$user = get_user_by( 'id', $wp_user_id );
+		if ( ! $user instanceof WP_User ) {
+			return array(
+				'ok'         => false,
+				'action'     => 'skip',
+				'message'    => 'wp_user_not_found',
+				'amelia_id'  => 0,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		if ( ! self::is_wp_user_eligible_for_amelia_customer( $user ) ) {
+			return array(
+				'ok'         => false,
+				'action'     => 'skip',
+				'message'    => 'blocked_wp_user',
+				'amelia_id'  => 0,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		$email = strtolower( trim( (string) $user->user_email ) );
+		if ( '' === $email || ! is_email( $email ) ) {
+			return array(
+				'ok'         => false,
+				'action'     => 'skip',
+				'message'    => 'invalid_email',
+				'amelia_id'  => 0,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		// 1. Already linked by externalId.
+		$by_ext = AWCL_Database::get_customer_by_external_id( $wp_user_id );
+		if ( $by_ext ) {
+			self::ensure_amelia_customer_role( $user );
+			return array(
+				'ok'         => true,
+				'action'     => 'already_linked',
+				'message'    => 'already_linked',
+				'amelia_id'  => (int) $by_ext->id,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		// 2. Matching Amelia customer exists by email — link instead of duplicating.
+		$by_email = AWCL_Database::get_customer_by_email( $email );
+		if ( $by_email ) {
+			return self::ensure_linked( (int) $by_email->id, $email, $wp_user_id );
+		}
+
+		// 3. Guard against non-customer Amelia rows (provider/manager/admin) using the same email.
+		if ( AWCL_Database::email_exists_in_amelia( $email ) ) {
+			return array(
+				'ok'         => false,
+				'action'     => 'skip',
+				'message'    => 'email_in_use_by_amelia_staff',
+				'amelia_id'  => 0,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		if ( AWCL_Database::is_external_id_taken( $wp_user_id ) ) {
+			return array(
+				'ok'         => false,
+				'action'     => 'skip',
+				'message'    => 'external_id_taken',
+				'amelia_id'  => 0,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		$first = trim( (string) $user->first_name );
+		if ( '' === $first ) {
+			$first = trim( (string) get_user_meta( $wp_user_id, 'billing_first_name', true ) );
+		}
+		if ( '' === $first ) {
+			$first = trim( (string) $user->display_name );
+		}
+
+		$last = trim( (string) $user->last_name );
+		if ( '' === $last ) {
+			$last = trim( (string) get_user_meta( $wp_user_id, 'billing_last_name', true ) );
+		}
+
+		$phone = trim( (string) get_user_meta( $wp_user_id, 'billing_phone', true ) );
+
+		$amelia_id = AWCL_Database::insert_customer( $wp_user_id, $email, $first, $last, $phone );
+		if ( $amelia_id <= 0 ) {
+			return array(
+				'ok'         => false,
+				'action'     => 'error',
+				'message'    => 'db_insert_failed',
+				'amelia_id'  => 0,
+				'wp_user_id' => $wp_user_id,
+			);
+		}
+
+		self::ensure_amelia_customer_role( $user );
+
+		return array(
+			'ok'         => true,
+			'action'     => 'created',
+			'message'    => 'created',
+			'amelia_id'  => $amelia_id,
+			'wp_user_id' => $wp_user_id,
+		);
+	}
+
+	/**
+	 * Count eligible WordPress customer accounts currently missing an Amelia customer record.
+	 */
+	public static function count_wp_customers_missing_amelia(): int {
+		$count = 0;
+		foreach ( AWCL_Database::get_wp_user_ids_missing_amelia() as $wp_user_id ) {
+			$user = get_user_by( 'id', $wp_user_id );
+			if ( $user instanceof WP_User && self::is_wp_user_eligible_for_amelia_customer( $user ) ) {
+				++$count;
+			}
+		}
+		return $count;
+	}
+
+	/**
+	 * Dry-run / apply batch: create linked Amelia customers for WordPress customer users with no Amelia record.
+	 *
+	 * @return array{created:int,skipped:int,lines:list<string>}
+	 */
+	public static function batch_create_missing_amelia_customers( bool $dry_run ): array {
+		$created = 0;
+		$skipped = 0;
+		$lines   = array();
+
+		foreach ( AWCL_Database::get_wp_user_ids_missing_amelia() as $wp_user_id ) {
+			$user = get_user_by( 'id', $wp_user_id );
+			if ( ! $user instanceof WP_User || ! self::is_wp_user_eligible_for_amelia_customer( $user ) ) {
+				++$skipped;
+				continue;
+			}
+
+			$email   = strtolower( trim( (string) $user->user_email ) );
+			$display = trim( (string) $user->first_name . ' ' . (string) $user->last_name );
+			if ( '' === $display ) {
+				$display = (string) $user->display_name;
+			}
+
+			if ( ! is_email( $email ) ) {
+				++$skipped;
+				$lines[] = sprintf( 'SKIP WP #%d: invalid email (%s)', $wp_user_id, (string) $user->user_email );
+				continue;
+			}
+
+			$prefix  = $dry_run ? '[DRY] ' : '';
+			$lines[] = $prefix . sprintf(
+				'CREATE Amelia customer for WP #%d (%s)%s',
+				$wp_user_id,
+				$email,
+				'' !== $display ? ' — ' . $display : ''
+			);
+
+			if ( $dry_run ) {
+				++$created;
+				continue;
+			}
+
+			$result = self::ensure_amelia_customer_for_wp_user( $wp_user_id );
+			if ( $result['ok'] && in_array( $result['action'], array( 'created', 'linked', 'already_linked' ), true ) ) {
+				$lines[] = sprintf( '  → Amelia #%d (%s)', $result['amelia_id'], $result['action'] );
+				++$created;
+			} else {
+				++$skipped;
+				$lines[] = '  → ' . $result['message'];
+			}
+		}
+
+		return compact( 'created', 'skipped', 'lines' );
+	}
+
+	/**
 	 * Prefer the WC order user only when their email matches the Amelia customer.
 	 *
 	 * @return WP_User|null

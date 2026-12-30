@@ -279,7 +279,8 @@ final class AWCL_Hooks {
 	}
 
 	/**
-	 * When a WP/WC account is created, link any matching unlinked Amelia customers.
+	 * When a WP/WC account is created, link any matching unlinked Amelia customers
+	 * and optionally create a linked Amelia customer row if none exists yet.
 	 *
 	 * @param int $user_id New WP user ID.
 	 */
@@ -300,8 +301,13 @@ final class AWCL_Hooks {
 				return;
 			}
 
-			foreach ( AWCL_Database::get_unlinked_customer_ids_by_email( $email ) as $amelia_id ) {
+			$unlinked_ids = AWCL_Database::get_unlinked_customer_ids_by_email( $email );
+			foreach ( $unlinked_ids as $amelia_id ) {
 				AWCL_Linker::ensure_linked( $amelia_id, $email, $user_id );
+			}
+
+			if ( array() === $unlinked_ids && AWCL_Admin::is_auto_create_amelia_enabled() ) {
+				AWCL_Linker::ensure_amelia_customer_for_wp_user( $user_id );
 			}
 		} catch ( Throwable $e ) {
 			self::log_throwable( $e, 'on_user_register' );

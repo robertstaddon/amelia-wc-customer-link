@@ -2,6 +2,12 @@
 
 All notable changes to Amelia WooCommerce Customer Link are documented in this file.
 
+## 1.8.0 — 2026-12-30
+
+### Added
+- **Auto-create Amelia customer on WordPress/WooCommerce registration** (`awcl_auto_create_amelia_on_wp_register`, on by default): whenever any non-staff WordPress customer registers (including Step 1 of Amelia WooCommerce Booking Flow), a linked `wp_amelia_users` customer row (`externalId = WP user ID`) is created immediately and the `wpamelia-customer` role is assigned, without affecting first-visit intro offer eligibility or marketing opt-in status.
+- Added **WP customers with no Amelia customer** status count and **Create missing Amelia customers** dry-run/apply batch tool under **Amelia → Customer Link**.
+
 ## 1.7.4 — 2026-12-29
 
 ### Fixed
